@@ -2,17 +2,22 @@
 import { icon } from './icons.js';
 import { searchCities, reverseGeocode, currentPosition, placeLabel } from './geo.js';
 import { fetchCalendar, describeCalendarError } from './calendar.js';
-import { fmtMonthDay } from './time.js';
+import { fmtMonthDay, fmtDateRange } from './time.js';
+import { parseChecklist, checklistItems } from './tripprep.js';
+import { eveningStart } from './evening.js';
+import { extraMarkup, wireExtras, refreshExtras } from './settings2.js';
+import { setupMarkup, wireSetup } from './setupui.js';
+import { isValidKey, extractKeyFromUrl } from './devicesetup.js';
 import { MODELS } from './ai.js';
 import { esc, clockAt } from './render.js';
 
 // ---------- city picker ----------
-export function mountCityPicker(root, { prefix, onPick }) {
+export function mountCityPicker(root, { prefix, onPick, locate: withLocate = true, placeholder = 'search for a city, like springfield, il' }) {
   root.innerHTML = `
     <label class="vh" for="${prefix}-search">search for a city</label>
-    <input id="${prefix}-search" type="search" placeholder="search for a city, like springfield, il" autocomplete="off" spellcheck="false" enterkeyhint="search">
+    <input id="${prefix}-search" type="search" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false" enterkeyhint="search">
     <div class="results" id="${prefix}-results" role="listbox" aria-label="matching places"></div>
-    <button class="btn loc-btn" type="button" id="${prefix}-locate">${icon('pin', { size: 16 })} use my current location</button>
+    <button class="btn loc-btn" type="button" id="${prefix}-locate"${withLocate ? '' : ' hidden'}>${icon('pin', { size: 16 })} use my current location</button>
     <p class="msg" id="${prefix}-msg" role="status"></p>`;
   const input = root.querySelector(`#${prefix}-search`);
   const results = root.querySelector(`#${prefix}-results`);
@@ -73,8 +78,9 @@ const STEPS = `
   <li>Open <b>Project Settings</b> (gear icon) and tick <b>Show "appsscript.json" manifest file in editor</b>.</li>
   <li>Back in the editor, open <b>appsscript.json</b> and paste over it (<b>copy manifest</b> below).</li>
   <li>Click <b>Deploy → New deployment</b>, choose <b>Web app</b>, set <b>Execute as: Me</b> and <b>Who has access: Anyone</b>, then <b>Deploy</b>.</li>
-  <li>Approve the Google permission prompt (read-only calendar and gmail).</li>
-  <li>Copy the <b>Web app URL</b> (ends in <code>/exec</code>), paste it below, then tap <b>test connection</b>.</li>`;
+  <li>Approve the Google permission prompt (read-only calendar, gmail, drive and contacts).</li>
+  <li>Copy the <b>Web app URL</b> (ends in <code>/exec</code>), paste it below, then tap <b>test connection</b>.</li>
+  <li>Already set up on another device? Use <b>Other devices → copy setup link</b> there.</li>`;
 
 const UPDATE_STEPS = `
   <li>Paste the new script and the manifest (<b>copy script</b> and <b>copy manifest</b> below).</li>
@@ -105,7 +111,8 @@ function markup(s) {
     <section class="set-sec" id="set-calendar" aria-labelledby="set-cal-h">
       <h3 id="set-cal-h">Google</h3>
       <p class="status" id="cal-status">not connected</p>
-      <div class="notice" id="cal-update" hidden><b>your google script is out of date.</b> to add inbox &amp; drive times:<ol>${UPDATE_STEPS}</ol></div>
+      <p class="note tight" id="cal-extras" hidden></p>
+      <div class="notice" id="cal-update" hidden><b>your google script is out of date.</b> <span id="cal-update-what"></span><ol>${UPDATE_STEPS}</ol></div>
       <ol class="steps" id="cal-steps">${STEPS}</ol>
       <div class="set-row"><button class="btn btn-accent" type="button" id="cal-copy">${icon('calendar', { size: 16 })} copy script</button>
         <button class="btn btn-accent" type="button" id="cal-copy-manifest">${icon('calendar', { size: 16 })} copy manifest</button></div>
@@ -117,13 +124,51 @@ function markup(s) {
       <textarea id="cal-manifest" readonly hidden></textarea>
       <label for="cal-url">web app url</label>
       <input type="url" id="cal-url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(s.calendar.url || '')}" autocomplete="off" spellcheck="false">
+      <label for="cal-key">private key</label>
+      <div class="set-row key-row"><input type="password" id="cal-key" autocomplete="off" spellcheck="false" autocapitalize="off" value="${esc(s.calendar.secret || '')}" aria-describedby="cal-key-note">
+        <button class="btn" type="button" id="cal-key-show" aria-controls="cal-key">show</button>
+        <button class="btn" type="button" id="cal-key-copy">copy</button></div>
+      <p class="result" id="cal-key-result" role="status"></p>
+      <p class="note tight" id="cal-key-note">the same key must be in your Google script. Change it here only to match a script you already deployed.</p>
       <div class="set-row"><button class="btn" type="button" id="cal-test">test connection</button></div>
       <p class="result" id="cal-test-result" role="status"></p>
       <p class="subhead">show in the app</p>
       <label class="switch" for="show-inbox"><input type="checkbox" id="show-inbox"${s.show.inbox ? ' checked' : ''}> show waiting on you</label>
       <label class="switch" for="show-leaveby"><input type="checkbox" id="show-leaveby"${s.show.leaveBy ? ' checked' : ''}> show leave-by times</label>
-      <p class="note">anyone who has both the url and the key could read what the script returns: event titles, times and locations, email senders and subjects, drive times and oura scores. keep them private.</p>
+      <label class="switch" for="show-rundown"><input type="checkbox" id="show-rundown"${s.show.rundown !== false ? ' checked' : ''}> show the rundown (from the daily claude run)</label>
+      <label class="switch" for="show-birthdays"><input type="checkbox" id="show-birthdays"${s.show.birthdays !== false ? ' checked' : ''}> show birthdays</label>
+      <p class="note">anyone who has both the url and the key could read what the script returns: event titles, times and locations, email senders and subjects, drive times, park hours and oura scores. keep them private.</p>
     </section>
+    ${setupMarkup()}
+
+    <section class="set-sec" id="set-trip" aria-labelledby="set-trip-h">
+      <h3 id="set-trip-h">Trips</h3>
+      <p class="status" id="trip-status">no trip added here</p>
+      <p class="note tight">trips are spotted from your calendar. add one here if it isn't on the calendar yet, or before you connect google.</p>
+      <div class="picker" id="trip-picker"></div>
+      <div class="date-row">
+        <div><label for="trip-depart">leave</label><input type="date" id="trip-depart" value="${esc(s.trip.manual ? s.trip.manual.departDate : '')}"></div>
+        <div><label for="trip-return">back home</label><input type="date" id="trip-return" value="${esc(s.trip.manual ? s.trip.manual.returnDate : '')}"></div>
+      </div>
+      <div class="set-row"><button class="btn btn-accent" type="button" id="trip-save">${icon('suitcase', { size: 16 })} save trip</button>
+        <button class="btn" type="button" id="trip-clear"${s.trip.manual ? '' : ' hidden'}>remove trip</button></div>
+      <p class="result" id="trip-result" role="status"></p>
+      <p class="subhead">show in the app</p>
+      <label class="switch" for="show-tripprep"><input type="checkbox" id="show-tripprep"${s.show.tripPrep !== false ? ' checked' : ''}> trip prep, from 3 days before you leave</label>
+      <label class="switch" for="show-parks"><input type="checkbox" id="show-parks"${s.show.parks !== false ? ' checked' : ''}> park days (hours, shows, waits)</label>
+      <label for="trip-checklist">before you go, one per line</label>
+      <textarea id="trip-checklist" class="list" rows="5" spellcheck="false">${esc(checklistItems(s.trip.checklist).join('\n'))}</textarea>
+      <p class="note">packing ideas come from the forecast where you're going. ticks are kept for each trip on this device.</p>
+    </section>
+
+    <section class="set-sec" id="set-evening" aria-labelledby="set-evening-h">
+      <h3 id="set-evening-h">Evening</h3>
+      <label class="switch" for="evening-on"><input type="checkbox" id="evening-on"${s.evening.enabled !== false ? ' checked' : ''}> show tomorrow's edition in the evening</label>
+      <label for="evening-start">starting at</label>
+      <input type="time" id="evening-start" value="${esc(eveningStart(s.evening))}">
+      <p class="note">from this time until midnight the top card previews tomorrow: the high, your first event, what to wear and tonight's low. "show today" switches back for the rest of the evening.</p>
+    </section>
+    ${extraMarkup(s, seg)}
 
     <section class="set-sec" id="set-oura" aria-labelledby="set-oura-h">
       <h3 id="set-oura-h">Oura</h3>
@@ -149,6 +194,7 @@ function markup(s) {
       <h3 id="set-display-h">Display</h3>
       <fieldset class="seg"><legend>units</legend>${seg('units', [['imperial', '°F'], ['metric', '°C']], s.units)}</fieldset>
       <fieldset class="seg"><legend>theme</legend>${seg('theme', [['auto', 'auto'], ['dark', 'dark'], ['light', 'light']], s.theme)}</fieldset>
+      <label class="switch" for="show-speak"><input type="checkbox" id="show-speak"${s.show.speak !== false ? ' checked' : ''}> read it to me button</label>
     </section>
 
     <section class="set-sec" id="set-install" aria-labelledby="set-install-h">
@@ -158,6 +204,9 @@ function markup(s) {
     </section>
   </div>`;
 }
+
+/** Rebuilds the sheet from the current settings (after a setup link replaced them). */
+export function rebuildSettings() { if (dialog && api) build(); }
 
 export function initSettings(el, options) {
   dialog = el;
@@ -192,24 +241,102 @@ function build() {
     try { await navigator.clipboard.writeText(url); b.textContent = 'copied'; } catch { $('oura-redirect').select(); b.textContent = 'press ctrl+c'; }
     setTimeout(() => { b.textContent = 'copy'; }, 2500);
   });
-  $('cal-url').addEventListener('change', (e) => {
-    const st = api.getSettings(); st.calendar.url = e.target.value.trim(); api.save(st, 'calendar'); refreshStatus();
+  // the private key: editable (to match a script deployed elsewhere), and picked up from a pasted link that has ?key= on it
+  const keyErr = 'the key needs 16 or more letters, numbers, - or _ (no spaces).';
+  const saveKey = (key, okText) => {
+    const st = api.getSettings();
+    if (!isValidKey(key)) { say('cal-key-result', keyErr, true); return false; }
+    if (st.calendar.secret !== key) { st.calendar.secret = key; api.save(st, 'calendar'); }
+    $('cal-key').value = key;
+    say('cal-key-result', okText);
+    return true;
+  };
+  $('cal-key').addEventListener('change', (e) => { saveKey(e.target.value.trim(), 'key saved. copy script now includes it.'); });
+  $('cal-key-show').addEventListener('click', (e) => {
+    const k = $('cal-key'); const show = k.type === 'password';
+    k.type = show ? 'text' : 'password'; e.currentTarget.textContent = show ? 'hide' : 'show';
   });
+  $('cal-key-copy').addEventListener('click', async () => {
+    const k = $('cal-key');
+    try { await navigator.clipboard.writeText(api.getSettings().calendar.secret); say('cal-key-result', 'key copied.'); } catch { k.type = 'text'; $('cal-key-show').textContent = 'hide'; k.focus(); k.select(); say('cal-key-result', 'press ctrl+c / ⌘c to copy the key.'); }
+  });
+  /** Saves the url field. A link with ?key= on it: the key moves into the key field and only the bare /exec url is kept. */
+  const commitUrl = () => {
+    const field = $('cal-url');
+    const found = extractKeyFromUrl(field.value);
+    if (found.found) {
+      if (!isValidKey(found.key)) { say('cal-key-result', `the link's key looks wrong. ${keyErr}`, true); return false; }
+      field.value = found.url;
+      saveKey(found.key, 'key saved from the link');
+    }
+    const st = api.getSettings(); st.calendar.url = field.value.trim(); api.save(st, 'calendar'); refreshStatus();
+    return true;
+  };
+  $('cal-url').addEventListener('change', commitUrl);
+  $('cal-url').addEventListener('paste', () => setTimeout(commitUrl, 0));
   $('cal-test').addEventListener('click', async () => {
-    const out = $('cal-test-result'); const url = $('cal-url').value.trim();
+    const out = $('cal-test-result');
     out.classList.remove('err');
+    if (extractKeyFromUrl($('cal-url').value).found && !commitUrl()) return;
+    const url = $('cal-url').value.trim();
     if (!/^https:\/\//.test(url)) { out.textContent = 'paste the web app url first (it starts with https:// and ends in /exec).'; out.classList.add('err'); return; }
-    out.textContent = 'testing…';
+    out.textContent = 'testing… the first run can take up to a minute';
     try {
       const st = api.getSettings();
       const res = await fetchCalendar(url, st.calendar.secret);
-      out.textContent = `found ${res.events.length} event${res.events.length === 1 ? '' : 's'} · script v${res.version}${res.version < 2 ? ', update it to add inbox & drive times' : ''}`;
+      out.textContent = `found ${res.events.length} event${res.events.length === 1 ? '' : 's'} · script v${res.version}${res.version < 3 ? ', update it to add park hours & trip drive times' : ''}`;
       if (st.calendar.url !== url) { st.calendar.url = url; }
       api.save(st, 'calendar');
       refreshStatus();
     } catch (err) {
       out.textContent = describeCalendarError(err); out.classList.add('err');
     }
+  });
+
+  // trips
+  let tripPlace = s.trip.manual ? { name: s.trip.manual.city, region: s.trip.manual.region || '', lat: s.trip.manual.lat, lon: s.trip.manual.lon, countryCode: s.trip.manual.countryCode || '' } : null;
+  mountCityPicker($('trip-picker'), {
+    prefix: 'trip', locate: false, placeholder: 'where to? search for a city',
+    onPick: (place) => {
+      tripPlace = place;
+      $('trip-search').value = placeLabel(place);
+      $('trip-results').innerHTML = '';
+      say('trip-result', `going to ${placeLabel(place).toLowerCase()}. pick the dates, then save.`);
+    },
+  });
+  if (tripPlace) $('trip-search').value = placeLabel(tripPlace);
+  $('trip-save').addEventListener('click', () => {
+    const dep = $('trip-depart').value; const ret = $('trip-return').value;
+    if (!tripPlace) return say('trip-result', 'search for where you\'re going first.', true);
+    if (!dep || !ret) return say('trip-result', 'pick the day you leave and the day you get back.', true);
+    if (ret < dep) return say('trip-result', 'the day you get back is before the day you leave.', true);
+    const st = api.getSettings();
+    st.trip.manual = { city: tripPlace.name, region: tripPlace.region || '', countryCode: tripPlace.countryCode || '', lat: tripPlace.lat, lon: tripPlace.lon, departDate: dep, returnDate: ret };
+    api.save(st, 'trip');
+    $('trip-clear').hidden = false;
+    say('trip-result', `saved. trip mode is on for ${tripPlace.name.toLowerCase()}, ${fmtDateRange(dep, ret)}.`);
+    refreshStatus();
+  });
+  $('trip-clear').addEventListener('click', () => {
+    const st = api.getSettings(); st.trip.manual = null; api.save(st, 'trip');
+    tripPlace = null; $('trip-search').value = ''; $('trip-depart').value = ''; $('trip-return').value = '';
+    $('trip-clear').hidden = true;
+    say('trip-result', 'removed. trips from your calendar still show up.');
+    refreshStatus();
+  });
+  toggle('show-tripprep', 'tripPrep'); toggle('show-parks', 'parks');
+  toggle('show-rundown', 'rundown'); toggle('show-birthdays', 'birthdays'); toggle('show-speak', 'speak');
+  wireExtras({ dialog, api, toggle });
+  wireSetup({ dialog, api });
+  $('trip-checklist').addEventListener('change', (e) => {
+    const st = api.getSettings(); st.trip.checklist = parseChecklist(e.target.value); api.save(st, 'checklist');
+    e.target.value = checklistItems(st.trip.checklist).join('\n');
+  });
+
+  // evening
+  $('evening-on').addEventListener('change', (e) => { const st = api.getSettings(); st.evening.enabled = e.target.checked; api.save(st, 'evening'); });
+  $('evening-start').addEventListener('change', (e) => {
+    const st = api.getSettings(); st.evening.start = /^\d{2}:\d{2}$/.test(e.target.value) ? e.target.value : '18:00'; api.save(st, 'evening');
   });
 
   // ai
@@ -234,6 +361,13 @@ function build() {
   });
   refreshStatus();
   refreshInstall();
+}
+
+function say(id, text, err = false) {
+  const out = dialog.querySelector(`#${id}`);
+  if (!out) return;
+  out.textContent = text;
+  out.classList.toggle('err', err);
 }
 
 async function loadText(path) {
@@ -303,13 +437,53 @@ export function refreshStatus() {
     else cal.textContent = 'connected · syncing…';
     const b = st.bridge;
     if (s.calendar.url && b && !(c.error && !c.count)) {
-      const feats = ['calendar', ...(b.version >= 2 && b.features.gmail ? ['gmail'] : []), ...(b.version >= 2 && b.features.leaveBy ? ['drive times'] : [])];
+      const feats = ['calendar', ...(b.version >= 2 && b.features.gmail ? ['gmail'] : []), ...(b.version >= 2 && b.features.leaveBy ? ['drive times'] : []),
+        ...(b.version >= 3 && b.features.parks ? ['park hours'] : []), ...(b.version >= 3 && b.features.tripDrive ? ['trip drive'] : [])];
       cal.innerHTML = `<span class="ok">connected</span> · v${b.version} · ${esc(feats.join(', '))}${c.fetchedAt ? ` · synced ${esc(clockAt(c.fetchedAt, c.offset || 0))}` : ''}`;
     }
   }
   const upd = dialog.querySelector('#cal-update');
-  if (upd) upd.hidden = !(s.calendar.url && st.bridge && st.bridge.version < 2);
+  if (upd) {
+    upd.hidden = !(s.calendar.url && st.bridge && st.bridge.version < 3);
+    const v = st.bridge ? st.bridge.version : 3;
+    dialog.querySelector('#cal-update-what').textContent = `the new version adds ${v < 2 ? 'inbox, drive times, ' : ''}park hours and the drive time for trips. google will ask for two more read-only permissions: drive (to read the daily rundown file) and contacts (for birthdays). to update:`;
+  }
+  const extras = dialog.querySelector('#cal-extras');
+  if (extras) {
+    const lines = s.calendar.url ? bridgeProblems(st.bridgeExtras) : [];
+    extras.hidden = !lines.length;
+    extras.textContent = lines.join(' · ');
+  }
+  refreshExtras(dialog, api);
+  const trip = dialog.querySelector('#trip-status');
+  if (trip) {
+    const m = s.trip.manual;
+    const next = (st.trips || []).find((t) => !t.manual && t.returnDate >= (st.today || ''));
+    trip.innerHTML = m ? `<span class="ok">trip mode</span> · ${esc(m.city.toLowerCase())}, ${esc(fmtDateRange(m.departDate, m.returnDate))}`
+      : next ? `from your calendar: ${esc(next.city.toLowerCase())}, ${esc(fmtDateRange(next.departDate, next.returnDate))}` : 'no trip added here';
+  }
   refreshOura(s, st);
+}
+
+/** Plain words for the v3 features that failed (normal states like "disabled" or "too close" say nothing). Pure. */
+export function bridgeProblems(x) {
+  if (!x) return [];
+  const out = [];
+  const b = x.briefing;
+  if (b && !b.ok && b.error !== 'disabled') {
+    out.push(b.error === 'not_found' ? 'rundown: no file yet (the daily run writes one each morning)'
+      : b.error === 'too_big' ? 'rundown: the file is too big to read'
+        : b.error === 'bad_json' ? "rundown: the file isn't valid json" : `rundown: ${b.error}`);
+  }
+  const bd = x.birthdays;
+  if (bd && !bd.ok && bd.error !== 'disabled') out.push(`birthdays: ${bd.error}`);
+  const p = x.parks;
+  if (p && !p.ok && p.error !== 'disabled') out.push(p.error === 'themeparks unavailable' ? 'park hours: themeparks.wiki is unavailable right now' : `park hours: ${p.error}`);
+  const t = x.tripDrive;
+  if (t && !t.ok && !['disabled', 'too_close'].includes(t.error)) {
+    out.push(t.error === 'no_route' ? 'trip drive: no driving route found' : t.error === 'bad_params' || t.error === 'no_origin' ? "trip drive: the request was incomplete, it'll try again" : `trip drive: ${t.error}`);
+  }
+  return out;
 }
 
 function refreshOura(s, st) {

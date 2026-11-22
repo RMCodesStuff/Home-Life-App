@@ -323,5 +323,30 @@ test('manifest time zone, settings defaults', () => {
   const out = JSON.parse(personalManifest(m, 'America/Denver'));
   assert.equal(out.timeZone, 'America/Denver');
   assert.ok(!personalManifest(m).includes('__TIME_ZONE__'));
-  assert.deepEqual(DEFAULT_SETTINGS.show, { inbox: true, leaveBy: true, oura: true });
+  assert.deepEqual(DEFAULT_SETTINGS.show, {
+    inbox: true, leaveBy: true, oura: true, tripPrep: true, parks: true, rundown: true, birthdays: true, speak: true, dinner: true, workout: true, kidTips: true, radar: true, dust: true,
+  });
+  assert.equal(DEFAULT_SETTINGS.phoenix.power.enabled, false, 'power peak is off by default');
+  assert.equal(DEFAULT_SETTINGS.phoenix.watering.enabled, false, 'watering is off by default');
+  assert.deepEqual(DEFAULT_SETTINGS.chores, [], 'no chores until you add one');
+  assert.deepEqual(DEFAULT_SETTINGS.workout, { workCalendars: null, window: 'any' });
+  assert.deepEqual(DEFAULT_SETTINGS.evening, { enabled: true, start: '18:00' });
+  assert.deepEqual(DEFAULT_SETTINGS.trip, { manual: null, checklist: null });
+});
+
+// ------------------------------------------------------------------ fetch timeout vs network failure
+
+test('fetchCalendar: our own timer aborting is kind timeout; a real network failure stays kind network', async () => {
+  const { fetchCalendar, describeCalendarError, FETCH_TIMEOUT_MS } = await import('../js/calendar.js');
+  assert.equal(FETCH_TIMEOUT_MS, 90000);
+  const realFetch = globalThis.fetch;
+  globalThis.window = { __HL_FETCH_TIMEOUT_MS: 30 };
+  try {
+    globalThis.fetch = (url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+    await assert.rejects(fetchCalendar('https://script.example/exec', 'k'), (e) => e.kind === 'timeout');
+    globalThis.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+    await assert.rejects(fetchCalendar('https://script.example/exec', 'k'), (e) => e.kind === 'network');
+  } finally { globalThis.fetch = realFetch; delete globalThis.window; }
+  assert.match(describeCalendarError({ kind: 'timeout' }), /took longer than 90 seconds.*next run is usually much faster/);
+  assert.equal(describeCalendarError({ kind: 'network' }), "couldn't reach the calendar link. check your connection and the url.");
 });

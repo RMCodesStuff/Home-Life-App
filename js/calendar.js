@@ -1,20 +1,40 @@
 // Apps Script calendar bridge: fetch, normalize, localize, and build the "your day" view.
 import { toLocal, datePart, addDays } from './time.js';
+import { normalizeParks, normalizeTripDrive } from './parks.js';
+import { normalizeBriefing, normalizeBirthdays } from './briefing.js';
+
+/**
+ * How long we wait for the Apps Script web app. A cold run that reads Calendar, Gmail, Drive, People, Maps and
+ * ThemeParks.wiki can take 30-60 s; the platform allows up to 6 minutes. 90 s leaves margin without hanging forever.
+ * `window.__HL_FETCH_TIMEOUT_MS` is a test-only override.
+ */
+export const FETCH_TIMEOUT_MS = 90000;
+export const FETCH_TIMEOUT_SECONDS = 90;
+const timeoutMs = () => {
+  const o = typeof window !== 'undefined' ? Number(window.__HL_FETCH_TIMEOUT_MS) : NaN;
+  return Number.isFinite(o) && o > 0 ? o : FETCH_TIMEOUT_MS;
+};
 
 /**
  * `from` ({lat, lon}) is today's primary location; the v2 bridge uses it for leave-by drive times.
  * A v1 bridge ignores it (and answers without `version`).
+ * `trip` ({lat, lon, date}) is a trip departing within 2 days; the v3 bridge answers with the drive there (`tripDrive`).
+ * The bridge needs `from` as the drive's origin, so `trip` is only ever sent together with `from`.
  */
-export async function fetchCalendar(url, secret, days = 14, { from = null } = {}) {
+export async function fetchCalendar(url, secret, days = 14, { from = null, trip = null } = {}) {
   if (!url) throw { kind: 'network', status: 0, message: 'no url' };
   const fromQ = from && Number.isFinite(from.lat) && Number.isFinite(from.lon) ? `&from=${from.lat.toFixed(4)},${from.lon.toFixed(4)}` : '';
-  const full = `${url}${url.includes('?') ? '&' : '?'}key=${encodeURIComponent(secret)}&days=${days}${fromQ}`;
+  const tripQ = fromQ && trip && Number.isFinite(trip.lat) && Number.isFinite(trip.lon) && /^\d{4}-\d{2}-\d{2}$/.test(trip.date || '')
+    ? `&trip=${trip.lat.toFixed(4)},${trip.lon.toFixed(4)}&tripDate=${trip.date}` : '';
+  const full = `${url}${url.includes('?') ? '&' : '?'}key=${encodeURIComponent(secret)}&days=${days}${fromQ}${tripQ}`;
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 25000);
+  let timedOut = false;
+  const t = setTimeout(() => { timedOut = true; ctl.abort(); }, timeoutMs());
   let res;
   try {
     res = await fetch(full, { signal: ctl.signal });
   } catch {
+    if (timedOut) throw { kind: 'timeout', status: 0, message: 'timeout' };
     throw { kind: 'network', status: 0, message: 'network' };
   } finally { clearTimeout(t); }
   if (res.status === 401 || res.status === 403) throw { kind: 'http', status: res.status, message: `http ${res.status}` };
@@ -29,16 +49,21 @@ export async function fetchCalendar(url, secret, days = 14, { from = null } = {}
 const str = (v, max = 200) => String(v ?? '').slice(0, max);
 const numOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
-/** The v2 extras. A response without `version` is a v1 bridge: no inbox, no oura, no leave-by. */
+/** The v2/v3 extras. A response without `version` is a v1 bridge: no inbox, no oura, no leave-by. v3 adds parks and the trip drive. */
 export function normalizeBridge(j) {
   const version = Number(j && j.version) >= 2 ? Number(j.version) : 1;
-  if (version < 2) return { version: 1, features: { gmail: false, leaveBy: false, oura: false }, inbox: null, oura: null };
+  if (version < 2) return { version: 1, features: { gmail: false, leaveBy: false, oura: false }, inbox: null, oura: null, parks: null, tripDrive: null, briefing: null, birthdays: null };
   const f = (j.features && typeof j.features === 'object') ? j.features : {};
+  const v3 = version >= 3;
   return {
     version,
-    features: { gmail: !!f.gmail, leaveBy: !!f.leaveBy, oura: !!f.oura },
+    features: { gmail: !!f.gmail, leaveBy: !!f.leaveBy, oura: !!f.oura, ...(v3 ? { parks: !!f.parks, tripDrive: !!f.tripDrive, briefing: !!f.briefing, birthdays: !!f.birthdays } : {}) },
     inbox: normalizeInbox(j.inbox),
     oura: normalizeOura(j.oura),
+    parks: v3 ? normalizeParks(j.parks) : null,
+    tripDrive: v3 ? normalizeTripDrive(j.tripDrive) : null,
+    briefing: v3 ? normalizeBriefing(j.briefing) : null,
+    birthdays: v3 ? normalizeBirthdays(j.birthdays) : null,
   };
 }
 
@@ -91,6 +116,7 @@ export function describeCalendarError(err) {
       if (err.status === 404) return 'the calendar link answered 404. check that you pasted the full web app url (it ends in /exec).';
       return `the calendar link answered ${err.status}. check the url and redeploy.`;
     case 'bad-json': return "the calendar link didn't return calendar data. check that you pasted the web app url (ends in /exec).";
+    case 'timeout': return `the google script took longer than ${FETCH_TIMEOUT_SECONDS} seconds to answer. try again — the next run is usually much faster.`;
     case 'network': return "couldn't reach the calendar link. check your connection and the url.";
     default: return 'something went wrong reaching your calendar.';
   }
@@ -131,8 +157,15 @@ export function shortTitle(title, words = 3) {
   return t.split(' ').slice(0, words).join(' ');
 }
 
-/** What the "your day" card shows. `events` must already be localized. */
-export function yourDay(events, now) {
+/**
+ * What the "your day" card shows. `events` must already be localized.
+ * With `date` (tomorrow, for the evening edition) it shows that whole day and nothing after it.
+ */
+export function yourDay(events, now, { date = null } = {}) {
+  if (date && date !== datePart(now)) {
+    const timed = events.filter((e) => !e.allDay && e.date === date).sort((a, b) => a.ls.localeCompare(b.ls));
+    return { chips: events.filter((e) => e.allDay && e.dates.includes(date)), upcoming: timed, earlier: 0, tomorrow: [], next: timed[0] || null };
+  }
   const today = datePart(now);
   const tomorrowD = addDays(today, 1);
   const chips = events.filter((e) => e.allDay && e.dates.includes(today));

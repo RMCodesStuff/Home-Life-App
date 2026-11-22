@@ -1,8 +1,8 @@
 /**
- * Home Life bridge (v2)
+ * Home Life bridge (v3)
  *
  * What it does: a small Google Apps Script web app, running as you inside
- * Google, that gives the Home Life app four read-only things as JSON:
+ * Google, that gives the Home Life app read-only things as JSON:
  *   1. Your upcoming calendar events (titles, times, locations; never
  *      descriptions or guest lists; declined events are skipped).
  *   2. "Waiting on you": up to 5 inbox threads that need a reply or an action
@@ -10,14 +10,34 @@
  *   3. Leave-by times: drive minutes and a "leave by" time for today's events
  *      that have an address (Google Maps service).
  *   4. "Last night": sleep and readiness from your Oura ring (optional).
+ *   5. The rundown: today's briefing file written to Google Drive by the daily
+ *      Claude run (folder "Home Life", file home-life-briefing-YYYY-MM-DD.json).
+ *   6. Park days: hours, early entry, show times and today's wait times from
+ *      ThemeParks.wiki, for theme parks named in a calendar event in the next
+ *      3 days (free, no key).
+ *   7. Trip drive: drive time to a trip destination, when the app asks for it.
+ *   8. Birthdays: contacts with a birthday in the next 21 days.
  * Each feature is optional and fails on its own, so one problem never takes
- * down the others.
+ * down the others. Switch any of them off with the ENABLE_* constants below.
+ *
+ * Permissions (appsscript.json), all read-only:
+ *   calendar.readonly        your events.
+ *   gmail.readonly           the waiting list and package statuses.
+ *   drive.readonly           reads the briefing file the Claude run creates.
+ *                            The Drive connector cannot edit file contents, so
+ *                            the narrower drive.file scope would not see those
+ *                            files. This script only searches for
+ *                            home-life-briefing-YYYY-MM-DD.json (in a folder
+ *                            named "Home Life") and reads the newest one.
+ *   contacts.readonly        birthdays (People API).
+ *   script.external_request  Gmail API, Oura, ThemeParks.wiki, People API.
  *
  * The SECRET below is a private key. Requests without the right key get
  * {"ok":false,"error":"unauthorized"}, which keeps strangers out. Anyone who has
  * both the web app URL and the key could read what this script returns (event
- * titles, email senders and subjects, drive times, Oura scores), so keep both
- * private. Nothing is stored outside your Google account and your browser.
+ * titles, email senders and subjects, drive times, Oura scores, the rundown's
+ * money and fantasy lines, birthdays, park data), so keep both private.
+ * Nothing is stored outside your Google account and your browser.
  *
  * Setup:
  *  1. Open https://script.google.com and create a new project.
@@ -26,16 +46,29 @@
  *  3. Project Settings (gear icon) -> tick "Show appsscript.json manifest
  *     file in editor". Open appsscript.json and replace its contents with the
  *     manifest (in the app: "copy manifest"). It limits Google's permission
- *     prompt to read-only calendar and gmail access.
+ *     prompt to the read-only access listed above.
  *  4. Deploy -> New deployment -> type "Web app" -> Execute as: Me,
  *     Who has access: Anyone -> Deploy.
- *  5. Approve the permission prompt (read-only calendar and gmail).
+ *  5. Approve the permission prompt (read-only calendar, gmail, drive, contacts).
  *  6. Copy the Web app URL (ends in /exec), paste it into settings -> Google
  *     in the app, then tap "test connection".
  *
- * Updating an existing deployment (the URL stays the same): paste the new
- * script and manifest, then Deploy -> Manage deployments -> edit (pencil) ->
- * Version: New version -> Deploy.
+ * Updating an existing deployment from v1 or v2 (the URL stays the same): paste
+ * the new script and manifest, then in the editor pick any function (doGet) and
+ * press Run once so Google shows the new Drive and Contacts permission prompt
+ * and you can approve it, then Deploy -> Manage deployments -> edit (pencil) ->
+ * Version: New version -> Deploy. Until approved, briefing and birthdays report
+ * an error and everything else keeps working.
+ *
+ * Birthdays use the People API. If birthdays reports "people api is off for
+ * this script", turn it on once: in the editor, Services (+) -> People API ->
+ * Add. That enables the API for the script's project; the editor also adds a
+ * "dependencies" block to appsscript.json, which is fine to keep (pasting this
+ * manifest again later removes it, and the API stays on).
+ *
+ * The rundown (optional): create a folder named exactly "Home Life" in My Drive.
+ * The daily Claude run saves home-life-briefing-YYYY-MM-DD.json there. The
+ * bridge returns the newest file dated within the last 2 days.
  *
  * Oura (optional, one-time):
  *  1. Create an application at https://cloud.ouraring.com/oauth/applications
@@ -56,11 +89,19 @@ const MAX_LOCATION = 200;
 
 const ENABLE_GMAIL = true;
 const ENABLE_LEAVE_BY = true;
+const ENABLE_BRIEFING = true;
+const ENABLE_PARKS = true;
+const ENABLE_TRIP_DRIVE = true;
+const ENABLE_BIRTHDAYS = true;
 
-const BRIDGE_VERSION = 2;
+const BRIDGE_VERSION = 3;
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const OURA_API = 'https://api.ouraring.com';
 const OURA_AUTH = 'https://cloud.ouraring.com/oauth/authorize';
+const PARKS_API = 'https://api.themeparks.wiki/v1';
+const PEOPLE_API = 'https://people.googleapis.com/v1/people/me/connections';
+const BRIEFING_FOLDER = 'Home Life';
+const BRIEFING_FILE_RE = /^home-life-briefing-(\d{4}-\d{2}-\d{2})\.json$/;
 
 const MAX_WAITING = 5;
 const MAX_WAITING_FETCH = 15;
@@ -72,6 +113,28 @@ const LEAVE_BUFFER_MIN = 5;
 const INBOX_CACHE_SECONDS = 600;
 const OURA_CACHE_SECONDS = 1200;
 const ROUTE_CACHE_SECONDS = 2700;
+const BRIEFING_CACHE_SECONDS = 600;
+const BRIEFING_MISSING_CACHE_SECONDS = 300; // remember "no file yet" so each request doesn't search Drive again
+const RESPONSE_CACHE_SECONDS = 60;
+const RESPONSE_CACHE_MAX_BYTES = 500000;
+const BRIEFING_MAX_AGE_DAYS = 2;
+const BRIEFING_MAX_BYTES = 200000;
+const DEST_CACHE_SECONDS = 86400;
+const SCHEDULE_CACHE_SECONDS = 6 * 3600;
+const LIVE_CACHE_SECONDS = 300;
+const PARK_WINDOW_DAYS = 3;
+const MAX_PARK_DAYS = 6;
+const MAX_SHOWS = 6;
+const MAX_WAITS = 6;
+const NAMESAKE_UNKNOWN_GAP_MIN = 360;
+const TRIP_CACHE_SECONDS = 3 * 3600;
+const TRIP_MIN_MILES = 25;
+const TRIP_DEPART_HOUR = 8;
+const BIRTHDAY_DAYS = 21;
+const BIRTHDAY_PAGES = 3;
+const BIRTHDAY_CACHE_SECONDS = 12 * 3600;
+const CACHE_CHUNK = 30000;
+const CACHE_MAX_SECONDS = 21600; // CacheService keeps values at most 6 hours; longer asks are clamped
 
 const WAITING_QUERY = 'in:inbox newer_than:10d -category:promotions -category:social -category:forums -from:me';
 const PACKAGE_QUERY = 'newer_than:7d (subject:("out for delivery" OR "arriving today" OR "arriving tomorrow" OR delivered OR "has shipped" OR "on its way" OR "on the way"))';
@@ -111,6 +174,18 @@ function doGet(e) {
   if (!(days > 0)) days = DEFAULT_DAYS;
   days = Math.min(days, MAX_DAYS);
 
+  // Whole-response cache: only reached after the key check above, never for oura-connect or the OAuth callback.
+  const respKey = responseCacheKey_(days, params);
+  const respCache = cacheOf_();
+  if (respKey) {
+    const cached = cacheReadBig_(respCache, respKey);
+    if (cached && typeof cached === 'object' && cached.ok === true && cached.version === BRIDGE_VERSION) {
+      console.log('hl-timing response cache hit');
+      return respond_(cached);
+    }
+  }
+
+  const t0 = Date.now();
   const tz = Session.getScriptTimeZone();
   const nowMs = Date.now();
   const now = new Date(nowMs);
@@ -118,23 +193,60 @@ function doGet(e) {
   const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + days + 1);
   const from = parseFromParam_(params.from);
 
-  const events = collectEvents_(start, end, tz);
+  const events = timed_('calendar', function () { return collectEvents_(start, end, tz); });
 
   if (ENABLE_LEAVE_BY && from) {
-    try { addLeaveBy_(events, from, nowMs, tz); } catch (err) { /* leave-by is best effort */ }
+    try { timed_('leaveBy', function () { addLeaveBy_(events, from, nowMs, tz); }); } catch (err) { /* leave-by is best effort */ }
   }
+  const parks = isolate_(function () { return timed_('parks', function () { return parksFeature_(events, nowMs, tz); }); });
   events.forEach(function (ev) { delete ev.sortKey; delete ev.startMs; });
 
-  return respond_({
+  const out = {
     ok: true,
     version: BRIDGE_VERSION,
     timeZone: tz,
     generated: now.toISOString(),
-    features: { gmail: ENABLE_GMAIL, leaveBy: ENABLE_LEAVE_BY, oura: ouraConfigured_() },
+    features: {
+      gmail: ENABLE_GMAIL, leaveBy: ENABLE_LEAVE_BY, oura: ouraConfigured_(),
+      briefing: ENABLE_BRIEFING, parks: ENABLE_PARKS, tripDrive: ENABLE_TRIP_DRIVE, birthdays: ENABLE_BIRTHDAYS
+    },
     events: events,
-    inbox: inboxFeature_(nowMs, tz),
-    oura: ouraFeature_(nowMs, tz)
-  });
+    inbox: timed_('inbox', function () { return inboxFeature_(nowMs, tz); }),
+    oura: timed_('oura', function () { return ouraFeature_(nowMs, tz); }),
+    briefing: isolate_(function () { return timed_('briefing', function () { return briefingFeature_(nowMs, tz); }); }),
+    parks: parks,
+    birthdays: isolate_(function () { return timed_('birthdays', function () { return birthdaysFeature_(nowMs, tz); }); })
+  };
+  if (params.trip) {
+    out.tripDrive = isolate_(function () { return timed_('tripDrive', function () { return tripDriveFeature_(params.trip, params.tripDate, from, nowMs, tz); }); });
+  }
+  if (respKey) {
+    let size = Infinity;
+    try { size = JSON.stringify(out).length; } catch (err) { /* not cacheable */ }
+    if (size <= RESPONSE_CACHE_MAX_BYTES) cacheWriteBig_(respCache, respKey, out, RESPONSE_CACHE_SECONDS);
+  }
+  console.log('hl-timing total ' + (Date.now() - t0) + 'ms');
+  return respond_(out);
+}
+
+/** Cache key for a whole response, or null when a parameter is too odd to key on. Call only after the key check. */
+function responseCacheKey_(days, params) {
+  if (params.action) return null; // oura-connect and anything else with an action is never cached
+  const part = function (v) { return String(v === undefined || v === null ? '' : v).trim(); };
+  const from = part(params.from), trip = part(params.trip), tripDate = part(params.tripDate);
+  if (from.length > 40 || trip.length > 40 || tripDate.length > 12) return null;
+  return 'hl-resp-v' + BRIDGE_VERSION + '|' + days + '|' + from + '|' + trip + '|' + tripDate;
+}
+
+/** Runs fn and logs how long it took (Apps Script: Executions -> log). Never part of the response. */
+function timed_(label, fn) {
+  const t = Date.now();
+  try { return fn(); } finally { console.log('hl-timing ' + label + ' ' + (Date.now() - t) + 'ms'); }
+}
+
+/** Runs one feature; a throw becomes {ok:false} so it can never break the response. */
+function isolate_(fn) {
+  try { return fn(); } catch (err) { return { ok: false, error: shortError_(err) }; }
 }
 
 function respond_(obj) {
@@ -290,7 +402,33 @@ function cacheRead_(cache, key) {
 }
 function cacheWrite_(cache, key, value, seconds) {
   if (!cache) return;
-  try { cache.put(key, JSON.stringify(value === undefined ? null : value), seconds); } catch (err) { /* too big or unavailable */ }
+  try { cache.put(key, JSON.stringify(value === undefined ? null : value), Math.min(seconds, CACHE_MAX_SECONDS)); } catch (err) { /* too big or unavailable */ }
+}
+
+/** Like cacheWrite_ but splits values over the 100 KB per-key limit into chunks. */
+function cacheWriteBig_(cache, key, value, seconds) {
+  if (!cache) return;
+  const raw = JSON.stringify(value === undefined ? null : value);
+  if (raw.length <= CACHE_CHUNK) { cacheWrite_(cache, key, value, seconds); return; }
+  const n = Math.ceil(raw.length / CACHE_CHUNK);
+  const ttl = Math.min(seconds, CACHE_MAX_SECONDS);
+  try {
+    for (let i = 0; i < n; i++) cache.put(key + ':' + i, raw.slice(i * CACHE_CHUNK, (i + 1) * CACHE_CHUNK), ttl);
+    cache.put(key, JSON.stringify({ chunked: n }), ttl);
+  } catch (err) { /* unavailable */ }
+}
+function cacheReadBig_(cache, key) {
+  const head = cacheRead_(cache, key);
+  if (!head || typeof head !== 'object' || !head.chunked) return head;
+  try {
+    let raw = '';
+    for (let i = 0; i < head.chunked; i++) {
+      const part = cache.get(key + ':' + i);
+      if (part === null || part === undefined) return undefined;
+      raw += part;
+    }
+    return JSON.parse(raw);
+  } catch (err) { return undefined; }
 }
 
 /** Short, token-free error text for responses. */
@@ -329,6 +467,20 @@ function gmailParse_(res) {
 function listThreads_(query, max) {
   const j = gmailGet_('/threads?q=' + encodeURIComponent(query) + '&maxResults=' + max);
   return (j.threads || []).map(function (t) { return t.id; });
+}
+
+/** Several thread-list searches in one parallel round: [{ids}|{error}] in the order asked. */
+function listThreadsAll_(searches) {
+  const token = ScriptApp.getOAuthToken();
+  const reqs = searches.map(function (q) {
+    return { url: GMAIL_API + '/threads?q=' + encodeURIComponent(q[0]) + '&maxResults=' + q[1], headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true };
+  });
+  return UrlFetchApp.fetchAll(reqs).map(function (res) {
+    try {
+      const j = gmailParse_(res);
+      return { ids: (j.threads || []).map(function (t) { return t.id; }) };
+    } catch (err) { return { error: err }; }
+  });
 }
 
 /** Fetches thread metadata in one batch. Failed threads are skipped. */
@@ -509,10 +661,18 @@ function inboxFeature_(nowMs, tz) {
   const hit = cacheRead_(cache, 'hl-inbox-v2');
   if (hit) return hit;
   try {
-    const waiting = buildWaiting_(fetchThreads_(listThreads_(WAITING_QUERY, MAX_WAITING_FETCH)));
+    // Both thread lists in one parallel round, then every thread's metadata in a second one.
+    const lists = listThreadsAll_([[WAITING_QUERY, MAX_WAITING_FETCH], [PACKAGE_QUERY, MAX_PACKAGE_FETCH]]);
+    if (lists[0].error) throw lists[0].error;
+    const waitingIds = lists[0].ids;
+    const packageIds = lists[1].error ? [] : lists[1].ids; // packages are a bonus; keep the waiting list
+    const unique = {};
+    waitingIds.concat(packageIds).forEach(function (id) { unique[id] = true; });
+    const threads = fetchThreads_(Object.keys(unique));
+    const waiting = buildWaiting_(threads.filter(function (t) { return waitingIds.indexOf(t.id) >= 0; }));
     let packages = [];
     try {
-      packages = buildPackages_(fetchThreads_(listThreads_(PACKAGE_QUERY, MAX_PACKAGE_FETCH)), nowMs, tz);
+      packages = buildPackages_(threads.filter(function (t) { return packageIds.indexOf(t.id) >= 0; }), nowMs, tz);
     } catch (err) { /* packages are a bonus; keep the waiting list */ }
     const result = { ok: true, waiting: waiting, packages: packages };
     cacheWrite_(cache, 'hl-inbox-v2', result, INBOX_CACHE_SECONDS);
@@ -750,4 +910,563 @@ function ouraFeature_(nowMs, tz) {
     if (err && err.code) return { ok: false, error: err.code, message: err.code === 'not_connected' ? undefined : shortError_(err) };
     return { ok: false, error: shortError_(err) };
   }
+}
+
+// ---------------------------------------------------------------- briefing (Drive)
+
+/** Newest briefing file name within the age window: {date, name} or null. Pure. */
+function pickBriefingName_(names, today) {
+  const oldest = dayShift_(today, -BRIEFING_MAX_AGE_DAYS);
+  let best = null;
+  (names || []).forEach(function (name) {
+    const m = BRIEFING_FILE_RE.exec(String(name));
+    if (!m) return;
+    const date = m[1];
+    if (date < oldest || date > today) return;
+    if (!best || date > best.date) best = { date: date, name: String(name) };
+  });
+  return best;
+}
+
+/** Drive search for the briefing files of the allowed days: ONE query instead of walking every file of every folder. */
+function briefingQuery_(today) {
+  const titles = [];
+  for (let i = 0; i <= BRIEFING_MAX_AGE_DAYS; i++) titles.push("title = 'home-life-briefing-" + dayShift_(today, -i) + ".json'");
+  return '(' + titles.join(' or ') + ') and trashed = false';
+}
+
+/** Is this file inside a live folder named "Home Life"? One getParents() walk. Errors count as "no". */
+function inBriefingFolder_(file) {
+  try {
+    const parents = file.getParents();
+    while (parents.hasNext()) {
+      const p = parents.next();
+      let trashed = false;
+      try { trashed = typeof p.isTrashed === 'function' && p.isTrashed(); } catch (err) { /* treat as live */ }
+      if (p.getName() === BRIEFING_FOLDER && !trashed) return true;
+    }
+  } catch (err) { /* fall through */ }
+  return false;
+}
+
+/** Reads the newest briefing file's text (a "Home Life" folder, dated within the age window). Returns {name, date, text} or null. */
+function readBriefingFile_(today) {
+  const files = {};
+  const it = DriveApp.searchFiles(briefingQuery_(today));
+  while (it.hasNext()) {
+    const f = it.next();
+    const name = f.getName();
+    if (BRIEFING_FILE_RE.test(name)) (files[name] = files[name] || []).push(f);
+  }
+  const updated = function (x) { try { return typeof x.getLastUpdated === 'function' ? x.getLastUpdated().getTime() : 0; } catch (err) { return 0; } };
+  for (;;) {
+    const pick = pickBriefingName_(Object.keys(files), today);
+    if (!pick) return null;
+    let copies = files[pick.name];
+    // Drive allows duplicate names (a re-run the same day): the newest copy wins. Only duplicates cost a getLastUpdated call.
+    if (copies.length > 1) {
+      const stamped = copies.map(function (f) { return { f: f, t: updated(f) }; });
+      stamped.sort(function (a, b) { return b.t - a.t; });
+      copies = stamped.map(function (x) { return x.f; });
+    }
+    for (let i = 0; i < copies.length; i++) {
+      if (inBriefingFolder_(copies[i])) {
+        return { name: pick.name, date: pick.date, text: copies[i].getBlob().getDataAsString('UTF-8') };
+      }
+    }
+    delete files[pick.name]; // not in a "Home Life" folder: try the next-newest name
+  }
+}
+
+function briefingFeature_(nowMs, tz) {
+  if (!ENABLE_BRIEFING) return { ok: false, error: 'disabled' };
+  const today = todayIn_(nowMs, tz);
+  const cache = cacheOf_();
+  let hit = cacheRead_(cache, 'hl-briefing-v3');
+  if (!hit || !hit.file || !hit.forDate || hit.forDate < dayShift_(today, -BRIEFING_MAX_AGE_DAYS)) hit = undefined;
+  if (!hit) {
+    let found;
+    if (cacheRead_(cache, 'hl-briefing-missing-v1')) return { ok: false, error: 'not_found' };
+    try { found = readBriefingFile_(today); } catch (err) { return { ok: false, error: shortError_(err) }; }
+    if (!found) {
+      cacheWrite_(cache, 'hl-briefing-missing-v1', true, BRIEFING_MISSING_CACHE_SECONDS);
+      return { ok: false, error: 'not_found' };
+    }
+    if (found.text.length > BRIEFING_MAX_BYTES) return { ok: false, error: 'too_big' };
+    let data;
+    try { data = JSON.parse(found.text); } catch (err) { return { ok: false, error: 'bad_json' }; }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return { ok: false, error: 'bad_json' };
+    hit = { file: found.name, forDate: found.date, data: data };
+    cacheWriteBig_(cache, 'hl-briefing-v3', hit, BRIEFING_CACHE_SECONDS);
+  }
+  return { ok: true, file: hit.file, forDate: hit.forDate, stale: hit.forDate !== today, data: hit.data };
+}
+
+// ---------------------------------------------------------------- parks (ThemeParks.wiki)
+
+const PARK_STOP_WORDS = ['park', 'theme', 'the'];
+
+/** Lowercase, strip punctuation, drop the filler words. Returns a token array. */
+function parkTokens_(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(function (w) {
+    return w && PARK_STOP_WORDS.indexOf(w) < 0;
+  });
+}
+
+// Travel and lodging words. An event that only loosely names a park ("Drive to
+// Disneyland", "Disneyland Hotel") is not a park day; one with the full park name
+// ("Event at Disneyland Park") always is.
+const PARK_TRAVEL_RE = /\b(hotels?|inn|motel|lodge|lodging|suites?|airbnb|vrbo|check ?in|check ?out|flights?|airport|drive|driving|leave|depart|departure|return|travel|pack|packing)\b/;
+
+/** Lowercase words separated by single spaces, padded: " event at disneyland park ". */
+function parkPhrase_(s) {
+  return ' ' + String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+}
+
+/**
+ * Parks named by an event (title + location). A park matches when every token of
+ * its name appears among the text's tokens (a weak match is skipped when the text
+ * reads like travel or lodging, unless the full park name appears). When one
+ * matched park's tokens are a strict subset of another's, only the more specific
+ * one is kept. Parks with the same name in different destinations ("Disneyland
+ * Park" in California and Paris) are narrowed by destination words in the text
+ * ("paris", "resort"); any that remain tied are all returned, next to each other.
+ */
+function matchParks_(text, parks) {
+  const have = {};
+  parkTokens_(text).forEach(function (t) { have[t] = true; });
+  const phrase = parkPhrase_(text);
+  const travel = PARK_TRAVEL_RE.test(phrase);
+  const hits = [];
+  (parks || []).forEach(function (p) {
+    const toks = parkTokens_(p && p.name);
+    if (!toks.length || !p.id) return;
+    if (!toks.every(function (t) { return have[t]; })) return;
+    if (travel && phrase.indexOf(parkPhrase_(p.name)) < 0) return;
+    const destScore = parkTokens_(p.dest).filter(function (t) { return toks.indexOf(t) < 0 && have[t]; }).length;
+    hits.push({ park: p, toks: toks, key: toks.join(' '), destScore: destScore });
+  });
+  return hits.filter(function (h) {
+    return !hits.some(function (o) {
+      if (o === h) return false;
+      if (o.key === h.key) return o.destScore > h.destScore;
+      return o.toks.length > h.toks.length && h.toks.every(function (t) { return o.toks.indexOf(t) >= 0; });
+    });
+  }).map(function (h) { return h.park; });
+}
+
+/** UTC offset in minutes of a time zone at an instant, or null. */
+function zoneOffsetMin_(zone, ms) {
+  if (!zone) return null;
+  try {
+    const s = Utilities.formatDate(new Date(ms), zone, "yyyy-MM-dd'T'HH:mm:ssXXX");
+    if (/Z$/.test(s)) return 0;
+    const m = /([+-])(\d{2}):(\d{2})$/.exec(s);
+    return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : null;
+  } catch (err) { return null; }
+}
+
+/**
+ * Among same-named parks, the one whose time zone is closest to the script's. A park
+ * whose zone is unknown (its schedule failed) counts as 6 hours away, so it beats a
+ * park on another continent: better no data that day than Paris hours in California.
+ * Ties keep list order.
+ */
+function pickNamesake_(candidates, zoneOf, tz, ms) {
+  const home = zoneOffsetMin_(tz, ms);
+  let best = null;
+  let bestGap = Infinity;
+  (candidates || []).forEach(function (p) {
+    const off = zoneOffsetMin_(zoneOf(p.id), ms);
+    const gap = off === null || home === null ? NAMESAKE_UNKNOWN_GAP_MIN : Math.abs(off - home);
+    if (!best || gap < bestGap) { best = p; bestGap = gap; }
+  });
+  return best;
+}
+
+/** Dates (yyyy-MM-dd) of an event that fall inside the window set. */
+function eventDatesInWindow_(ev, windowDates) {
+  const out = [];
+  const start = String(ev.start || '').slice(0, 10);
+  if (ev.allDay) {
+    const end = String(ev.end || '').slice(0, 10);
+    for (let d = start, n = 0; d && d < end && n < 30; d = dayShift_(d, 1), n++) {
+      if (windowDates.indexOf(d) >= 0) out.push(d);
+    }
+    if (!out.length && start && windowDates.indexOf(start) >= 0 && !(end > start)) out.push(start);
+  } else if (windowDates.indexOf(start) >= 0) {
+    out.push(start);
+  }
+  return out;
+}
+
+/**
+ * Unique {date, park, alts} entries from events, soonest first, capped. `alts` holds
+ * every same-named candidate (usually just `park`); parksFeature_ picks among them.
+ */
+function parkDaysFromEvents_(events, parks, windowDates) {
+  const seen = {};
+  const out = [];
+  (events || []).forEach(function (ev) {
+    const dates = eventDatesInWindow_(ev, windowDates);
+    if (!dates.length) return;
+    const text = String(ev.title || '') + ' ' + String(ev.location || '');
+    const groups = {};
+    const order = [];
+    matchParks_(text, parks).forEach(function (p) {
+      const key = parkTokens_(p.name).join(' ');
+      if (!groups[key]) { groups[key] = []; order.push(key); }
+      groups[key].push(p);
+    });
+    order.forEach(function (key) {
+      dates.forEach(function (date) {
+        const k = key + '|' + date;
+        if (seen[k]) {
+          if (groups[key].length < seen[k].alts.length) { seen[k].alts = groups[key]; seen[k].park = groups[key][0]; }
+          return;
+        }
+        seen[k] = { date: date, park: groups[key][0], alts: groups[key] };
+        out.push(seen[k]);
+      });
+    });
+  });
+  out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.park.name < b.park.name ? -1 : 1); });
+  return out.slice(0, MAX_PARK_DAYS);
+}
+
+function parksGet_(path) {
+  const res = UrlFetchApp.fetch(PARKS_API + path, { muteHttpExceptions: true, headers: { Accept: 'application/json' } });
+  const code = res.getResponseCode();
+  if (code !== 200) throw new Error('themeparks http ' + code);
+  return JSON.parse(res.getContentText());
+}
+
+/** Flat list of {id, name, dest} parks from the destinations list, cached (24 h asked, 6 h is the cache's limit). */
+function loadParkList_(cache) {
+  const hit = cacheReadBig_(cache, 'hl-parks-dest-v3');
+  if (hit) return hit;
+  const j = parksGet_('/destinations');
+  const out = [];
+  ((j && j.destinations) || []).forEach(function (d) {
+    ((d && d.parks) || []).forEach(function (p) {
+      if (p && p.id && p.name) out.push({ id: String(p.id), name: String(p.name), dest: String((d && d.name) || '') });
+    });
+  });
+  if (out.length) cacheWriteBig_(cache, 'hl-parks-dest-v3', out, DEST_CACHE_SECONDS);
+  return out;
+}
+
+function compactSchedule_(j) {
+  return {
+    timezone: j && j.timezone ? String(j.timezone) : null,
+    schedule: ((j && j.schedule) || []).filter(function (s) { return s && s.date; }).map(function (s) {
+      return { date: String(s.date), type: String(s.type || ''), open: s.openingTime || null, close: s.closingTime || null };
+    })
+  };
+}
+
+function compactLive_(j) {
+  return ((j && j.liveData) || []).filter(function (e) { return e && e.name; }).map(function (e) {
+    const stand = e.queue && e.queue.STANDBY;
+    return {
+      name: String(e.name).slice(0, 80),
+      type: String(e.entityType || ''),
+      status: String(e.status || ''),
+      wait: stand && typeof stand.waitTime === 'number' && isFinite(stand.waitTime) ? stand.waitTime : null,
+      times: (e.showtimes || []).map(function (t) { return t && t.startTime; }).filter(Boolean).map(String)
+    };
+  });
+}
+
+/** Compact schedule: {timezone, schedule:[{date,type,open,close}]}, cached 6 h. */
+function loadSchedule_(cache, parkId) {
+  const key = 'hl-parks-sched-' + parkId;
+  const hit = cacheReadBig_(cache, key);
+  if (hit) return hit;
+  const out = compactSchedule_(parksGet_('/entity/' + encodeURIComponent(parkId) + '/schedule'));
+  cacheWriteBig_(cache, key, out, SCHEDULE_CACHE_SECONDS);
+  return out;
+}
+
+/** Compact live data: [{name, type, status, wait, times:[startTime]}], cached 5 min. */
+function loadLive_(cache, parkId) {
+  const key = 'hl-parks-live-' + parkId;
+  const hit = cacheReadBig_(cache, key);
+  if (hit) return hit;
+  const out = compactLive_(parksGet_('/entity/' + encodeURIComponent(parkId) + '/live'));
+  cacheWriteBig_(cache, key, out, LIVE_CACHE_SECONDS);
+  return out;
+}
+
+/**
+ * Fetches every uncached schedule / live feed in `wanted` ([{kind:'sched'|'live', id}]) in ONE parallel round.
+ * Fills `into.sched[id]` / `into.live[id]` (null on failure, so nothing is retried one by one).
+ */
+function prefetchParks_(cache, wanted, into) {
+  const reqs = [];
+  const meta = [];
+  const seen = {};
+  wanted.forEach(function (w) {
+    const dup = w.kind + '|' + w.id;
+    if (seen[dup]) return;
+    seen[dup] = true;
+    const store = w.kind === 'sched' ? into.sched : into.live;
+    const key = (w.kind === 'sched' ? 'hl-parks-sched-' : 'hl-parks-live-') + w.id;
+    const hit = cacheReadBig_(cache, key);
+    if (hit) { store[w.id] = hit; return; }
+    reqs.push({ url: PARKS_API + '/entity/' + encodeURIComponent(w.id) + '/' + (w.kind === 'sched' ? 'schedule' : 'live'), muteHttpExceptions: true, headers: { Accept: 'application/json' } });
+    meta.push({ w: w, key: key, store: store });
+  });
+  if (reqs.length < 2) return; // nothing to parallelize; the sequential loaders handle a single call
+  let res;
+  try { res = UrlFetchApp.fetchAll(reqs); } catch (err) { return; }
+  res.forEach(function (r, i) {
+    const m = meta[i];
+    try {
+      if (r.getResponseCode() !== 200) throw new Error('themeparks http ' + r.getResponseCode());
+      const j = JSON.parse(r.getContentText());
+      const out = m.w.kind === 'sched' ? compactSchedule_(j) : compactLive_(j);
+      cacheWriteBig_(cache, m.key, out, m.w.kind === 'sched' ? SCHEDULE_CACHE_SECONDS : LIVE_CACHE_SECONDS);
+      m.store[m.w.id] = out;
+    } catch (err) { m.store[m.w.id] = null; }
+  });
+}
+
+/** hours and early entry for a date from a compact schedule. Pure. Either may be null. */
+function parkHours_(schedule, date) {
+  const rows = (schedule || []).filter(function (s) { return s.date === date; });
+  const t = function (s) { return Date.parse(s); };
+  const valid = function (r) { return r.open && r.close && isFinite(t(r.open)) && isFinite(t(r.close)); };
+  const ops = rows.filter(function (r) { return r.type === 'OPERATING' && valid(r); });
+  let hours = null;
+  if (ops.length) {
+    const open = ops.reduce(function (a, b) { return t(b.open) < t(a.open) ? b : a; });
+    const close = ops.reduce(function (a, b) { return t(b.close) > t(a.close) ? b : a; });
+    hours = { open: open.open, close: close.close };
+  }
+  let early = null;
+  if (hours) {
+    const ex = rows.filter(function (r) { return r.type === 'EXTRA_HOURS' && valid(r) && t(r.open) < t(hours.open); });
+    if (ex.length) {
+      const first = ex.reduce(function (a, b) { return t(b.open) < t(a.open) ? b : a; });
+      early = { open: first.open, close: first.close };
+    }
+  }
+  return { hours: hours, early: early };
+}
+
+/** Local yyyy-MM-dd of an ISO time in a time zone (falls back to the script zone). */
+function localDateIn_(iso, zone, fallbackTz) {
+  const ms = Date.parse(iso);
+  if (!isFinite(ms)) return null;
+  try { return Utilities.formatDate(new Date(ms), zone || fallbackTz, 'yyyy-MM-dd'); } catch (err) {
+    return Utilities.formatDate(new Date(ms), fallbackTz, 'yyyy-MM-dd');
+  }
+}
+
+/** SHOW entities with showtimes on `date` (park-local), sorted, max MAX_SHOWS. Pure. */
+function parkShows_(live, date, zone, fallbackTz) {
+  const out = [];
+  (live || []).forEach(function (e) {
+    if (e.type !== 'SHOW') return;
+    const times = (e.times || []).filter(function (t) { return localDateIn_(t, zone, fallbackTz) === date; })
+      .sort(function (a, b) { return Date.parse(a) - Date.parse(b); });
+    if (times.length) out.push({ name: e.name, times: times });
+  });
+  out.sort(function (a, b) { return Date.parse(a.times[0]) - Date.parse(b.times[0]); });
+  return out.slice(0, MAX_SHOWS);
+}
+
+/** Top standby waits among operating attractions. Pure. */
+function parkWaits_(live) {
+  return (live || []).filter(function (e) {
+    return e.type === 'ATTRACTION' && e.status === 'OPERATING' && typeof e.wait === 'number';
+  }).sort(function (a, b) { return b.wait - a.wait; }).slice(0, MAX_WAITS).map(function (e) {
+    return { name: e.name, minutes: e.wait };
+  });
+}
+
+function parksFeature_(events, nowMs, tz) {
+  if (!ENABLE_PARKS) return { ok: false, error: 'disabled' };
+  const today = todayIn_(nowMs, tz);
+  const windowDates = [];
+  for (let i = 0; i < PARK_WINDOW_DAYS; i++) windowDates.push(dayShift_(today, i));
+  // Cheap pre-check so a quiet calendar costs no network calls at all.
+  const candidates = (events || []).filter(function (ev) { return eventDatesInWindow_(ev, windowDates).length; });
+  if (!candidates.length) return { ok: true, source: 'themeparks.wiki', days: [] };
+
+  const cache = cacheOf_();
+  let list;
+  try { list = loadParkList_(cache); } catch (err) { return { ok: false, error: shortError_(err) }; }
+  const pairs = parkDaysFromEvents_(candidates, list, windowDates);
+
+  // Each park's schedule and live data are fetched at most once per request (and cached).
+  const schedules = {};
+  const lives = {};
+  // Namesake parks need every candidate's schedule (for the time zone); everything else needs schedule + live of its park.
+  const wanted = [];
+  pairs.forEach(function (pair) {
+    if (pair.alts && pair.alts.length > 1) pair.alts.forEach(function (a) { wanted.push({ kind: 'sched', id: a.id }); });
+    else { wanted.push({ kind: 'sched', id: pair.park.id }); wanted.push({ kind: 'live', id: pair.park.id }); }
+  });
+  prefetchParks_(cache, wanted, { sched: schedules, live: lives });
+  const scheduleFor = function (id) {
+    if (!(id in schedules)) { try { schedules[id] = loadSchedule_(cache, id); } catch (err) { schedules[id] = null; } }
+    return schedules[id];
+  };
+  const liveFor = function (id) {
+    if (!(id in lives)) { try { lives[id] = loadLive_(cache, id); } catch (err) { lives[id] = null; } }
+    return lives[id];
+  };
+  const zoneOf = function (id) { const sc = scheduleFor(id); return sc && sc.timezone; };
+
+  const days = [];
+  let failures = 0;
+  const used = {};
+  pairs.forEach(function (pair) {
+    const park = pair.alts && pair.alts.length > 1
+      ? pickNamesake_(pair.alts, zoneOf, tz, Date.parse(pair.date + 'T12:00:00Z'))
+      : pair.park;
+    const id = park.id;
+    if (used[id + '|' + pair.date]) return;
+    used[id + '|' + pair.date] = true;
+    const sched = scheduleFor(id);
+    const live = liveFor(id);
+    if (!sched && !live) { failures++; return; }
+    const zone = (sched && sched.timezone) || tz;
+    const hrs = sched ? parkHours_(sched.schedule, pair.date) : { hours: null, early: null };
+    days.push({
+      date: pair.date,
+      parkId: id,
+      name: park.name,
+      timezone: zone,
+      hours: hrs.hours,
+      early: hrs.early,
+      shows: live ? parkShows_(live, pair.date, zone, tz) : [],
+      waits: live && pair.date === today ? parkWaits_(live) : []
+    });
+  });
+  if (!days.length && failures) return { ok: false, error: 'themeparks unavailable' };
+  return { ok: true, source: 'themeparks.wiki', days: days };
+}
+
+// ---------------------------------------------------------------- trip drive
+
+function tripDriveFeature_(tripParam, tripDate, from, nowMs, tz) {
+  if (!ENABLE_TRIP_DRIVE) return { ok: false, error: 'disabled' };
+  const trip = parseFromParam_(tripParam);
+  const date = String(tripDate || '');
+  if (!trip || !/^\d{4}-\d{2}-\d{2}$/.test(date) || dayShift_(date, 0) !== date) return { ok: false, error: 'bad_params' };
+  if (!from) return { ok: false, error: 'no_origin' }; // the app must send from= with trip=
+  tripDate = date;
+  const cache = cacheOf_();
+  const key = ('td|' + from.lat.toFixed(3) + ',' + from.lng.toFixed(3) + '|' + trip.lat.toFixed(3) + ',' + trip.lng.toFixed(3) + '|' + tripDate).slice(0, 240);
+  const hit = cacheRead_(cache, key);
+  if (hit) return hit;
+
+  const wanted = Utilities.parseDate(tripDate + ' ' + ('0' + TRIP_DEPART_HOUR).slice(-2) + ':00', tz, 'yyyy-MM-dd HH:mm');
+  // Directions refuses departures in the past, so a past 8am becomes "a minute from now".
+  const depart = new Date(Math.max(wanted.getTime(), nowMs + 60000));
+  let res;
+  try {
+    res = Maps.newDirectionFinder()
+      .setOrigin(from.lat, from.lng)
+      .setDestination(trip.lat, trip.lng)
+      .setMode(Maps.DirectionFinder.Mode.DRIVING)
+      .setDepart(depart)
+      .getDirections();
+  } catch (err) { return { ok: false, error: shortError_(err) }; }
+  const route = res && res.routes && res.routes[0];
+  const leg = route && route.legs && route.legs[0];
+  const dur = leg && (leg.duration_in_traffic || leg.duration);
+  if (!leg || !dur || !(dur.value >= 0) || !leg.distance) return { ok: false, error: 'no_route' };
+  const miles = Math.round((leg.distance.value / 1609.344) * 10) / 10;
+  const result = miles < TRIP_MIN_MILES
+    ? { ok: false, error: 'too_close' }
+    : {
+      ok: true,
+      minutes: Math.round(dur.value / 60),
+      miles: miles,
+      summary: String((route && route.summary) || '').slice(0, 80),
+      departAt: Utilities.formatDate(depart, tz, "yyyy-MM-dd'T'HH:mm:ssXXX")
+    };
+  cacheWrite_(cache, key, result, TRIP_CACHE_SECONDS);
+  return result;
+}
+
+// ---------------------------------------------------------------- birthdays (People API)
+
+function peopleGet_(url) {
+  const res = UrlFetchApp.fetch(url, {
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  });
+  const code = res.getResponseCode();
+  if (code === 403 && /has not been used|is disabled|SERVICE_DISABLED|accessNotConfigured/i.test(res.getContentText())) {
+    throw new Error('people api is off for this script (see setup notes)');
+  }
+  if (code === 401 || code === 403) throw new Error('contacts access not approved (redeploy and approve)');
+  if (code !== 200) throw new Error('people http ' + code);
+  return JSON.parse(res.getContentText());
+}
+
+/** One compact {name, month, day, year|null} per contact that has a usable birthday. Pure. */
+function compactContacts_(connections) {
+  const out = [];
+  (connections || []).forEach(function (p) {
+    const names = (p && p.names) || [];
+    const name = String((names[0] && (names[0].displayName || names[0].givenName)) || '').trim().slice(0, 60);
+    if (!name) return;
+    const bdays = ((p && p.birthdays) || []).map(function (b) { return b && b.date; })
+      .filter(function (d) { return d && d.month >= 1 && d.month <= 12 && d.day >= 1 && d.day <= 31; });
+    if (!bdays.length) return;
+    const d = bdays.filter(function (x) { return x.year; })[0] || bdays[0];
+    out.push({ name: name, month: d.month, day: d.day, year: d.year > 1800 ? d.year : null });
+  });
+  return out;
+}
+
+/** Birthdays within `windowDays` of today (inclusive), soonest first. Pure. */
+function upcomingBirthdays_(contacts, today, windowDays) {
+  const tp = today.split('-').map(Number);
+  const todayUtc = Date.UTC(tp[0], tp[1] - 1, tp[2]);
+  const out = [];
+  (contacts || []).forEach(function (c) {
+    let occ = Date.UTC(tp[0], c.month - 1, c.day);
+    if (occ < todayUtc) occ = Date.UTC(tp[0] + 1, c.month - 1, c.day);
+    const daysAway = Math.round((occ - todayUtc) / 86400000);
+    if (daysAway > windowDays) return;
+    const od = new Date(occ);
+    const year = od.getUTCFullYear();
+    out.push({
+      name: c.name,
+      date: year + '-' + ('0' + (od.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + od.getUTCDate()).slice(-2),
+      daysAway: daysAway,
+      turning: c.year && year >= c.year ? year - c.year : null
+    });
+  });
+  out.sort(function (a, b) { return a.daysAway - b.daysAway || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); });
+  return out;
+}
+
+function loadContacts_(cache) {
+  const hit = cacheReadBig_(cache, 'hl-bdays-v3');
+  if (hit) return hit;
+  const all = [];
+  let token = '';
+  for (let page = 0; page < BIRTHDAY_PAGES; page++) {
+    const j = peopleGet_(PEOPLE_API + '?personFields=names,birthdays&pageSize=1000' + (token ? '&pageToken=' + encodeURIComponent(token) : ''));
+    compactContacts_(j && j.connections).forEach(function (c) { all.push(c); });
+    token = j && j.nextPageToken;
+    if (!token) break;
+  }
+  cacheWriteBig_(cache, 'hl-bdays-v3', all, BIRTHDAY_CACHE_SECONDS);
+  return all;
+}
+
+function birthdaysFeature_(nowMs, tz) {
+  if (!ENABLE_BIRTHDAYS) return { ok: false, error: 'disabled' };
+  let contacts;
+  try { contacts = loadContacts_(cacheOf_()); } catch (err) { return { ok: false, error: shortError_(err) }; }
+  return { ok: true, upcoming: upcomingBirthdays_(contacts, todayIn_(nowMs, tz), BIRTHDAY_DAYS) };
 }
