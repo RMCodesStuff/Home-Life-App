@@ -19,12 +19,41 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment_retry.outputs.page_url || steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+
+      # The Android widget app is built here so the install page can link to it.
+      # If the build fails the site still deploys (the install page just has no APK).
+      - uses: actions/setup-java@v4
+        continue-on-error: true
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        continue-on-error: true
+        with:
+          gradle-version: "8.9"
+      - name: Build the widget APK
+        continue-on-error: true
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          gradle -p android assembleRelease --no-daemon
+          cp android/app/build/outputs/apk/release/*.apk android/home-life-widget.apk
+      - name: Clean build output
+        run: rm -rf android/app/build android/build android/.gradle
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: "."
       - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      # A transient "No artifacts named github-pages" error has happened: wait and try once more.
+      - name: Wait before retrying the deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+      - id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
