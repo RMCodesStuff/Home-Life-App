@@ -1,6 +1,7 @@
 // Multi-device setup: pure helpers (no DOM, no storage). A "setup link" carries the portable settings
 // as base64url(JSON) in the URL fragment, so it never reaches a server. The UI is in setupui.js.
 import { DEFAULT_SETTINGS, normalizeSettings } from './store.js';
+import { normalizeVerseSettings } from './verse.js';
 
 export const SETUP_VERSION = 1;
 export const SETUP_APP = 'home-life';
@@ -125,6 +126,7 @@ export function sanitizePortable(src) {
     const wc = Array.isArray(s.workout.workCalendars) ? s.workout.workCalendars.filter((x) => typeof x === 'string').map((x) => x.slice(0, 200)).slice(0, 60) : null;
     out.workout = { workCalendars: wc, window: ['any', 'morning', 'midday', 'evening'].includes(s.workout.window) ? s.workout.window : 'any' };
   }
+  if (isObj(s.verse)) out.verse = normalizeVerseSettings(s.verse);
   if (isObj(s.ai) && typeof s.ai.key === 'string' && s.ai.key.trim()) {
     out.ai = { enabled: !!s.ai.enabled, key: s.ai.key.trim().slice(0, 300), model: str(s.ai.model, 60) || DEFAULT_SETTINGS.ai.model };
   }

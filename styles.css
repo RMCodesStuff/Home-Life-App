@@ -98,7 +98,7 @@ em { font-style: italic; }
   padding-right: max(16px, env(safe-area-inset-right));
 }
 .col { display: contents; }
-#hero, #plan { order: 1; } /* the hero is first on a phone; the plan card follows it (DOM order) */
+#hero, #plan, #verse, #install { order: 1; } /* the hero is first on a phone; the plan, verse and install cards follow it (DOM order) */
 #rundown { order: 2; }
 #hourly { order: 3; }
 #week { order: 4; }
@@ -990,3 +990,26 @@ body.has-jumpbar .toast { bottom: calc(70px + env(safe-area-inset-bottom)); }
 .sheet .pill span { min-height: 44px; min-width: 44px; padding: 0 7px; display: inline-flex; align-items: center; justify-content: center; }
 @media (prefers-reduced-motion: reduce) { .set-chev, .set-details > summary::before { transition: none; } }
 /* ===== end settings v8 ===== */
+
+/* ---------- daily verse + install card ---------- */
+.verse { padding: 14px 20px 10px; }
+.verse .eyebrow { min-height: 20px; }
+.verse-text {
+  margin: 6px 0 0;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 18.5px;
+  line-height: 1.36;
+  letter-spacing: -.005em;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.verse-ref { margin: 6px 0 0; color: var(--muted); font-size: 13px; letter-spacing: .06em; }
+.verse-ref .ver-tr { text-transform: lowercase; }
+.verse-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.verse-actions .btn { min-height: 44px; padding-top: 0; padding-bottom: 0; text-decoration: none; }
+.install { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 14px 20px; }
+.install-text { flex: 1 1 200px; margin: 0; font-family: var(--serif); font-size: 18px; line-height: 1.25; }
+.install-actions { display: flex; gap: 8px; }
+.install-actions .btn, .install-actions .text-btn { min-height: 44px; }
+.install-actions .text-btn { padding: 0 8px; color: var(--muted); }

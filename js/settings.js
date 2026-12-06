@@ -12,6 +12,7 @@ import { isValidKey, extractKeyFromUrl } from './devicesetup.js';
 import { MODELS } from './ai.js';
 import { esc, clockAt } from './render.js';
 import { loadPlan } from './plan.js';
+import { TRANSLATIONS, normalizeVerseSettings } from './verse.js';
 
 // ---------- city picker ----------
 export function mountCityPicker(root, { prefix, onPick, locate: withLocate = true, placeholder = 'search for a city, like springfield, il' }) {
@@ -149,6 +150,15 @@ function markup(s) {
     ${setupMarkup()}
     ${planSettingsMarkup()}
 
+    <section class="set-sec" id="set-verse" aria-labelledby="set-verse-h">
+      <h3 id="set-verse-h">Daily verse</h3>
+      <label class="switch" for="verse-on"><input type="checkbox" id="verse-on"${s.verse.enabled !== false ? ' checked' : ''}> show today's verse</label>
+      <fieldset class="seg"><legend>open verses in</legend>${seg('vopen', [['app', 'bible app'], ['gateway', 'bible gateway']], s.verse.opener)}</fieldset>
+      <label for="verse-tr">translation for links</label>
+      <select id="verse-tr">${TRANSLATIONS.map((t) => `<option value="${t.code}"${s.verse.translation === t.code ? ' selected' : ''}>${t.label}</option>`).join('')}</select>
+      <p class="note">one verse a day, the same every year on the same date, with a special one for palm sunday, good friday, easter and thanksgiving. the verse text is the berean standard bible (public domain). "read in context" opens the chapter in the translation you pick here; the bible app link opens the youversion app when it's installed.</p>
+    </section>
+
     <section class="set-sec" id="set-trip" aria-labelledby="set-trip-h">
       <h3 id="set-trip-h">Trips</h3>
       <p class="status" id="trip-status">no trip added here</p>
@@ -207,15 +217,20 @@ function markup(s) {
 
     <section class="set-sec" id="set-install" aria-labelledby="set-install-h">
       <h3 id="set-install-h">Install</h3>
-      <button class="btn btn-accent" type="button" id="install-btn" hidden>install app</button>
-      <p class="note" id="install-help">in chrome: ⋮ menu → cast, save, and share → install page as app. on android: ⋮ → add to home screen.</p>
+      <div id="install-block">
+        <button class="btn btn-accent" type="button" id="install-btn" hidden>install app</button>
+        <p class="note" id="install-help">in chrome: ⋮ menu → cast, save, and share → install page as app. on android: ⋮ → add to home screen.</p>
+      </div>
+      <p class="subhead">android widget</p>
+      <div class="set-row"><a class="btn btn-accent" id="android-widget" href="./android/">get the home life widget app</a></div>
+      <p class="note">a small companion app that puts today's weather, what's next and the daily verse on your android home screen.</p>
     </section>
   </div>`;
 }
 
 
 // ---------- accordion: order + summaries (pure, unit-tested) ----------
-export const SECTION_ORDER = ['set-home', 'set-calendar', 'set-plan', 'set-trip', 'set-cals', 'set-evening', 'set-meals', 'set-workout', 'set-chores', 'set-phoenix', 'set-oura', 'set-ai', 'set-display', 'set-devices', 'set-install'];
+export const SECTION_ORDER = ['set-home', 'set-calendar', 'set-plan', 'set-verse', 'set-trip', 'set-cals', 'set-evening', 'set-meals', 'set-workout', 'set-chores', 'set-phoenix', 'set-oura', 'set-ai', 'set-display', 'set-devices', 'set-install'];
 
 /** Section ids in display order; ids not in SECTION_ORDER keep their relative order at the end. Pure. */
 export function orderSections(ids) {
@@ -250,6 +265,9 @@ export function sectionSummaries(s, st = {}, extra = {}) {
   const m = s.trip && s.trip.manual;
   if (m) put('set-trip', String(m.city || '').toLowerCase());
   else if (Array.isArray(st.trips)) put('set-trip', st.trips.some((t) => !t.manual && t.returnDate >= (st.today || '')) ? 'from your calendar' : 'no trips');
+
+  const vs = normalizeVerseSettings(s.verse);
+  put('set-verse', vs.enabled ? `on · ${vs.translation.toLowerCase()}` : 'off');
 
   const ev = s.evening || {};
   put('set-evening', ev.enabled === false ? 'off' : `from ${clockWords(eveningStart(ev))}`);
@@ -483,6 +501,11 @@ function build() {
   dialog.querySelectorAll('input[name="units"]').forEach((r) => r.addEventListener('change', (e) => { const st = api.getSettings(); st.units = e.target.value; api.save(st, 'units'); }));
   dialog.querySelectorAll('input[name="theme"]').forEach((r) => r.addEventListener('change', (e) => { const st = api.getSettings(); st.theme = e.target.value; api.save(st, 'theme'); }));
 
+  // daily verse
+  $('verse-on').addEventListener('change', (e) => { const st = api.getSettings(); st.verse = { ...normalizeVerseSettings(st.verse), enabled: e.target.checked }; api.save(st, 'verse'); });
+  dialog.querySelectorAll('input[name="vopen"]').forEach((r) => r.addEventListener('change', (e) => { const st = api.getSettings(); st.verse = { ...normalizeVerseSettings(st.verse), opener: e.target.value }; api.save(st, 'verse'); }));
+  $('verse-tr').addEventListener('change', (e) => { const st = api.getSettings(); st.verse = { ...normalizeVerseSettings(st.verse), translation: e.target.value }; api.save(st, 'verse'); });
+
   // install
   $('install-btn').addEventListener('click', async () => {
     if (!installEvent) return;
@@ -657,7 +680,7 @@ function refreshOura(s, st) {
 function refreshInstall() {
   if (!dialog) return;
   const standalone = window.matchMedia && window.matchMedia('(display-mode: standalone)').matches;
-  dialog.querySelector('#set-install').hidden = !!standalone;
+  dialog.querySelector('#install-block').hidden = !!standalone; // the widget link below it stays
   dialog.querySelector('#install-btn').hidden = !installEvent;
   dialog.querySelector('#install-help').hidden = !!installEvent;
   paintSummaries();
