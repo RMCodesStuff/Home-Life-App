@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Home Life widget</title>
+<style>
+  :root { --bg:#0e0c0b; --card:#1a1715; --ink:#f1ebe4; --muted:#a39a91; --accent:#e0896a; --line:#332d29; --on:#1b0f0a;
+    --serif:"Newsreader","Iowan Old Style",Georgia,serif; --sans:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif; }
+  @media (prefers-color-scheme: light) { :root { --bg:#fbf8f3; --card:#f2ece3; --ink:#2a2522; --muted:#7a6f66; --accent:#c4623d; --line:#ddd3c6; --on:#fff; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 var(--sans); }
+  main { max-width:560px; margin:0 auto; padding:28px 16px 56px; }
+  h1 { font:400 34px/1.1 var(--serif); margin:0 0 8px; }
+  h2 { font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:var(--accent); margin:30px 0 10px; }
+  p { margin:0 0 12px; color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:16px; }
+  .mock { display:grid; gap:6px; }
+  .mock .t { font:400 40px/1 var(--serif); color:var(--ink); }
+  .mock .k { color:var(--accent); font-size:12px; font-weight:700; }
+  .mock .v { font-family:var(--serif); color:var(--muted); font-size:13px; }
+  .mock b { color:var(--ink); font-size:14px; }
+  .btn { display:flex; align-items:center; justify-content:center; min-height:56px; border-radius:28px; background:var(--accent); color:var(--on);
+    font-weight:700; font-size:18px; text-decoration:none; margin:18px 0 6px; }
+  .btn:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  ol { margin:0; padding-left:22px; color:var(--muted); }
+  ol li { margin:0 0 9px; padding-left:4px; }
+  ol b { color:var(--ink); font-weight:600; }
+  small { color:var(--muted); display:block; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>home life widget</h1>
+  <p>a home-screen widget for android. it opens home life when you tap it.</p>
+
+  <div class="card mock" aria-label="what the widget looks like">
+    <span class="k">PHOENIX</span>
+    <span class="t">72&deg;</span>
+    <span>sunny &middot; H 80&deg; &middot; L 55&deg;</span>
+    <b>9am radiator springs racers</b>
+    <span class="v">a short verse for the day, trimmed to fit the space you give it.</span>
+  </div>
+  <p style="margin-top:12px">it shows the weather at home, what is next on your day (a trip stop on trip days, otherwise your next calendar event, with when to leave), and the daily verse.</p>
+
+  <a class="btn" href="home-life-widget.apk" download>download the widget app</a>
+  <small>about 2 MB &middot; android 8 or newer</small>
+
+  <h2>set it up</h2>
+  <ol>
+    <li><b>download</b> the app above. if chrome asks, allow installs from chrome, then open the file.</li>
+    <li>open <b>Home Life widget</b>.</li>
+    <li>in <b>home life</b> on your phone: settings, other devices, <b>copy setup link</b>.</li>
+    <li>back in the widget app: paste the link and tap <b>save</b>.</li>
+    <li>long-press an empty spot on your home screen, tap <b>widgets</b>, find <b>home life</b>, and drag it out. (or tap <b>add widget to home screen</b> in the app.)</li>
+  </ol>
+
+  <h2>good to know</h2>
+  <p>updates install over the old version: just download and open the new file. the widget refreshes by itself every half hour and keeps showing the last data when you are offline. the refresh arrow on the widget updates it now.</p>
+  <p>your setup link stays on your phone. the app only talks to open-meteo (weather) and your own google script (calendar).</p>
+  <p><a href="../">back to home life</a></p>
+</main>
+</body>
+</html>
