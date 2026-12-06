@@ -23,6 +23,8 @@ import { ui, setFineOpen } from './js/uistate.js';
 import { initJumpBar, updateJumpBar, jumpTo } from './js/jumpbar.js';
 import { initSettings, openSettings, refreshStatus, setInstallPrompt, mountCityPicker, rebuildSettings } from './js/settings.js';
 import { offerSetupFromHash } from './js/setupui.js';
+import { verseFor, shareText, spokenVerse, normalizeVerseSettings } from './js/verse.js';
+import { verseCardHTML, installCardHTML, installCardWanted, installDismissed, dismissInstall, clearInstallDismissal } from './js/versecard.js';
 import { loadPlan, savePlan, clearPlan, loadDone, saveDone, setDone, composePlan } from './js/plan.js';
 import { initPlanUI, initPlanSheet, openPlanSheet, offerPlanFromHash } from './js/planui.js';
 
@@ -39,6 +41,8 @@ const els = {
   dialog: document.getElementById('settings'),
   toast: document.getElementById('toast'),
   jump: document.getElementById('jumpbar'),
+  verse: document.getElementById('verse'),
+  install: document.getElementById('install'),
 };
 
 const state = {
@@ -67,6 +71,9 @@ const state = {
   plan: loadPlan(), // the trip plan (itinerary), this device only
   planDone: {},
   planWaits: [], // today's standby waits from the last full render
+  verses: null, // the verse data (js/verses.js, loaded after first paint)
+  verseDay: '', // today's date where you are (set by buildView when the screen is ready; '' = not ready)
+  installEvent: null, // Chrome's beforeinstallprompt event
 };
 state.planDone = state.plan ? loadDone(state.plan.id) : {};
 try { state.showToday = sessionStorage.getItem('hl.showToday') || ''; } catch { /* ignore */ }
@@ -141,6 +148,7 @@ function planView(evening) {
 
 function buildView({ fade = false } = {}) {
   const s = state.settings;
+  state.verseDay = '';
   if (!s.home) return { status: 'onboarding', settings: s };
   if (!state.home) return { status: state.wxError ? 'error' : 'loading', settings: s, plan: planView(false), wxErrorText: state.wxError ? 'check your connection and try again.' : '' };
   const ctx = buildCtx();
@@ -154,6 +162,7 @@ function buildView({ fade = false } = {}) {
     writtenBy = 'claude';
   }
   const today = datePart(ctx.now);
+  state.verseDay = today;
   const info = state.travel ? state.travel.dayInfo(today) : null;
   const evening = eveningOn(ctx.now, s.evening);
   const tomorrow = evening && state.showToday !== today ? tomorrowEdition(ctx) : null;
@@ -212,6 +221,75 @@ function buildView({ fade = false } = {}) {
   };
 }
 
+// ---------- verse + install cards ----------
+const isStandalone = () => { try { return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch { return false; } };
+const lastHTML = new Map();
+function setCard(el, html) {
+  if (!el) return;
+  el.hidden = !html;
+  if (!html) { lastHTML.delete(el.id); return; }
+  if (lastHTML.get(el.id) === html) return; // unchanged: leave the DOM (and focus) alone
+  lastHTML.set(el.id, html);
+  el.innerHTML = html;
+}
+function currentVerse() {
+  if (!state.verses || !state.verseDay || !state.settings.home || normalizeVerseSettings(state.settings.verse).enabled === false) return null;
+  return verseFor(state.verseDay, state.verses);
+}
+function paintCards() {
+  const v = currentVerse();
+  setCard(els.verse, v ? verseCardHTML(v, state.settings) : '');
+  const want = installCardWanted({ standalone: isStandalone(), hasHome: !!state.settings.home, hasPrompt: !!state.installEvent, dismissed: installDismissed() });
+  setCard(els.install, want ? installCardHTML() : '');
+}
+function toast(text, ms = 4000) {
+  const el = els.toast;
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = false;
+  setTimeout(() => { if (el.textContent === text) el.hidden = true; }, ms);
+}
+async function shareVerse() {
+  const v = currentVerse();
+  if (!v) return;
+  const text = shareText(v);
+  if (typeof navigator.share === 'function') {
+    try { await navigator.share({ title: v.ref, text }); return; } catch (e) { if (e && e.name === 'AbortError') return; /* otherwise fall back to copying */ }
+  }
+  try { await navigator.clipboard.writeText(text); toast('verse copied.'); } catch { toast("couldn't copy the verse."); }
+}
+async function installApp() {
+  const e = state.installEvent;
+  if (!e) return;
+  try { e.prompt(); await e.userChoice; } catch { /* ignore */ }
+  state.installEvent = null;
+  setInstallPrompt(null);
+  paintCards();
+}
+function loadVerses() {
+  import('./js/verses.js').then((m) => { state.verses = m.default; paintCards(); }).catch(() => { /* no verse card; the rest works */ });
+}
+
+// ?jump=… and ?open=settings (home-screen shortcuts): handled once, when the screen is ready, then the query is removed
+let pendingLaunch = null;
+function takeLaunchParams() {
+  let q;
+  try { q = new URLSearchParams(location.search); } catch { return; }
+  const jump = q.get('jump'); const open = q.get('open');
+  if (jump == null && open == null) return;
+  pendingLaunch = { jump: jump || '', open: open || '' };
+  q.delete('jump'); q.delete('open');
+  const rest = q.toString();
+  try { history.replaceState(history.state, '', location.pathname + (rest ? `?${rest}` : '') + location.hash); } catch { /* ignore */ }
+}
+function runLaunch(status) {
+  if (!pendingLaunch || status === 'loading') return;
+  const p = pendingLaunch;
+  pendingLaunch = null;
+  if (p.open === 'settings') openSettings();
+  if (p.jump && status === 'ready') requestAnimationFrame(() => jumpTo(p.jump));
+}
+
 let obMounted = false;
 function render(opts = {}) {
   const view = buildView(opts);
@@ -224,11 +302,15 @@ function render(opts = {}) {
       onPick: (place) => { const st = state.settings; st.home = place; onSettingsSaved(st, 'home'); },
     });
     updateJumpBar({ ready: false, planVisible: false });
+    paintCards();
+    runLaunch(view.status);
     return;
   }
   obMounted = false;
   renderAll(view, els);
   updateJumpBar({ ready: view.status === 'ready', planVisible: !els.plan.hidden });
+  paintCards();
+  runLaunch(view.status);
 }
 
 // ---------- data ----------
@@ -493,6 +575,11 @@ async function maybeAI() {
 
 /** What "read it to me" reads: the edition on screen (headline, narrative, chips), plus the rundown note in the morning. */
 function speechText(view) {
+  const base = speechBase(view);
+  const v = base ? currentVerse() : null;
+  return v ? `${base} ${spokenVerse(v)}` : base;
+}
+function speechBase(view) {
   if (view.status !== 'ready') return '';
   const h = view.home || {};
   if (view.tomorrow) {
@@ -541,6 +628,7 @@ function onSettingsSaved(st, kind) {
   saveSettings(state.settings);
   switch (kind) {
     case 'theme': applyTheme(state.settings.theme); break;
+    case 'verse': render(); refreshStatus(); break;
     case 'label': case 'show': case 'evening': case 'checklist': case 'workout': case 'chores': case 'phoenix': render(); refreshStatus(); break;
     case 'calendars': // the filter also changes which trips exist
       runTravel(0).then(() => loadTripModels(false)).then(() => render());
@@ -702,6 +790,9 @@ function wire() {
       maybeAI();
     } else if (a === 'open-settings-trip') openSettings('trip');
     else if (a === 'open-plan') openPlanSheet();
+    else if (a === 'share-verse') shareVerse();
+    else if (a === 'install-app') installApp();
+    else if (a === 'install-dismiss') { dismissInstall(); paintCards(); }
     else if (a === 'speak') {
       toggleSpeech(speechText(buildView()), { onChange: (on) => { state.speaking = on; render(); } });
     }
@@ -743,12 +834,14 @@ function wire() {
   setInterval(() => { if (document.visibilityState === 'visible' && state.home && !els.dialog.open) render(); }, 5 * 60 * 1000);
   // the plan card counts down in minutes, so it re-renders on its own between the full renders
   setInterval(() => { if (document.visibilityState === 'visible' && state.plan && !els.plan.hidden && !els.dialog.open) renderPlanOnly(); }, 60 * 1000);
-  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); setInstallPrompt(e); });
-  window.addEventListener('appinstalled', () => setInstallPrompt(null));
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.installEvent = e; setInstallPrompt(e); paintCards(); });
+  window.addEventListener('appinstalled', () => { state.installEvent = null; clearInstallDismissal(); setInstallPrompt(null); paintCards(); });
 }
 
 function boot() {
   applyTheme(state.settings.theme);
+  takeLaunchParams();
+  loadVerses();
   wire();
   initPlanUI(planHost); // before initSettings: the settings sheet paints the plan section as it builds
   initSettings(els.dialog, { getSettings: () => cloneSettings(state.settings), save: onSettingsSaved, getStatus, reload: reloadSource });

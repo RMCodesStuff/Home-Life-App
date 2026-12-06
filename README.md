@@ -101,6 +101,16 @@ A plan is one JSON document (`"v": 1, "kind": "home-life-plan"`) with an `id`, `
 
 Add a plan by opening a link of the form `https://<your-pages-site>/#plan=<payload>`, where the payload is `z.` plus base64url of the deflate-raw compressed JSON (or `j.` plus plain base64url). The app clears the link from the address bar and asks before adding it. In settings -> **Trip plan** you can paste a link, a bare payload or the raw JSON, **copy link for another device**, **show plan**, or **remove plan**. The plan and its check-offs are stored only in this browser's localStorage (`hl.plan`, `hl.plan.done.<id>`); they are not part of the setup link and nothing is sent anywhere, so keep the link itself private and never commit a plan to this repo.
 
+## Daily verse
+
+A small card under the hero shows one verse a day. The list is 366 hand-picked verses, one per calendar day (the same verse every year on the same date), with their own verses for Palm Sunday, Good Friday, Easter and US Thanksgiving. The text is the Berean Standard Bible, which is in the public domain. The date is where you are today, like the hero (the evening edition does not move it). "read in context" opens the passage in the Bible app (YouVersion) or Bible Gateway, in the translation you choose (NIV by default; ESV, NLT, CSB, NKJV, KJV or BSB); "share" uses the phone's share sheet or copies the verse. Settings -> Daily verse turns it off or changes the links, and "read it to me" adds the verse.
+
+The verse data is generated, never typed: `node tools/build-verses.mjs /path/to/BSB.json` reads the reference list in `tools/verse-list.mjs` and writes `data/verses.json` (also bundled by the Android widget) and `js/verses.js`. It fails loudly if any reference is missing from the source.
+
+## Home screen
+
+Once the app is installed, long-press its icon on Android for shortcuts: today, trip plan, your day and settings (`./?jump=today`, `?jump=plan`, `?jump=day`, `?open=settings`). When Chrome offers to install the app and it isn't installed yet, a small card on the main screen says so; "not now" hides it for 30 days. For an Android home-screen widget (weather, what's next, the verse) see [`android/`](android/), a small companion app with its own install page.
+
 ## Evening: tomorrow's edition
 
 From 6pm (settings -> **Evening** sets the time, or turns it off) the top card previews tomorrow: the high, the sky, a forecast that starts at 7am, your first event with its leave-by time, what to wear and tonight's low. Your day lists tomorrow's events, and a park day shows tomorrow's park. **now 63° · show today** switches back for the rest of the evening. The evening edition is always written on-device (Claude is not called for it).

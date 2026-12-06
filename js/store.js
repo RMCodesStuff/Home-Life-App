@@ -1,4 +1,5 @@
 // localStorage helpers. Everything is wrapped: storage can be blocked, full, or absent.
+import { normalizeVerseSettings } from './verse.js';
 
 export const KEYS = { settings: 'hl.settings', cal: 'hl.cal', ai: 'hl.ai' };
 
@@ -45,6 +46,7 @@ export const DEFAULT_SETTINGS = {
   chores: [], // [{id, name, kind: 'bin'|'task', rule: {type:'weekly', day} | {type:'weeks', n, start} | {type:'days', n}, holiday, last, start}]
   workout: { workCalendars: null, window: 'any' }, // workCalendars null = auto (names with "work", company emails)
   ai: { enabled: false, key: '', model: 'claude-opus-5-5' },
+  verse: { enabled: true, opener: 'app', translation: 'NIV' }, // the daily verse card: on/off, where "read in context" opens, translation for that link
 };
 
 export function makeSecret() {
@@ -73,6 +75,7 @@ export function normalizeSettings(saved = {}) {
     },
     chores: Array.isArray(saved.chores) ? saved.chores : [],
     workout: { ...DEFAULT_SETTINGS.workout, ...(saved.workout || {}) },
+    verse: normalizeVerseSettings(saved.verse),
   };
 }
 
