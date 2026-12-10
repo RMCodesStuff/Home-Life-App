@@ -62,7 +62,7 @@ object Fetch {
             Store.put(c, Store.WEATHER to o.toString(), Store.WEATHER_AT to System.currentTimeMillis(), Store.WEATHER_ERR to null)
             true
         } catch (e: Exception) {
-            Store.put(c, Store.WEATHER_ERR to e.message ?: e.javaClass.simpleName)
+            Store.put(c, Store.WEATHER_ERR to (e.message ?: e.javaClass.simpleName))
             false
         }
     }
