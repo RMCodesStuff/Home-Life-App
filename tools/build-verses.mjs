@@ -35,6 +35,25 @@ const clean = (t) => String(t)
   .replace(/\s+/g, ' ')
   .trim();
 
+/**
+ * Drops a quotation mark that the verse opens or closes without its partner (the source closes quotes that began in an
+ * earlier verse). Apostrophes inside words (don’t, God’s) are not quote marks.
+ */
+export function balanceQuotes(text) {
+  let t = text.trim();
+  const count = (re) => (t.match(re) || []).length;
+  for (let guard = 0; guard < 6; guard++) {
+    const dOpen = count(/“/g); const dClose = count(/”/g);
+    const sOpen = count(/‘/g); const sClose = count(/(?<!\p{L})’|’(?!\p{L})/gu);
+    if (dOpen === 0 && dClose > 0 && t.endsWith('”')) t = t.slice(0, -1).trim();
+    else if (dClose === 0 && dOpen > 0 && t.startsWith('“')) t = t.slice(1).trim();
+    else if (sOpen === 0 && sClose > 0 && t.endsWith('’')) t = t.slice(0, -1).trim();
+    else if (sClose === 0 && sOpen > 0 && t.startsWith('‘')) t = t.slice(1).trim();
+    else break;
+  }
+  return t;
+}
+
 function resolve(ref) {
   const m = /^(.+) (\d+):(\d+)(?:-(\d+))?$/.exec(ref);
   if (!m) fail(`bad reference "${ref}"`);
@@ -55,7 +74,7 @@ function resolve(ref) {
     parts.push(t);
   }
   const verses = v1 === v2 ? String(v1) : `${v1}-${v2}`;
-  return { ref: `${book} ${chapter}:${v1 === v2 ? v1 : `${v1}–${v2}`}`, book, chapter, verses, text: parts.join(' ') };
+  return { ref: `${book} ${chapter}:${v1 === v2 ? v1 : `${v1}–${v2}`}`, book, chapter, verses, text: balanceQuotes(parts.join(' ')) };
 }
 
 if (DAYS.length !== 366) fail(`expected 366 day references, got ${DAYS.length}`);
