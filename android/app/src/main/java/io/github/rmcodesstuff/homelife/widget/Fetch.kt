@@ -4,7 +4,11 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import org.json.JSONException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
@@ -58,25 +62,43 @@ object Fetch {
             Store.put(c, Store.WEATHER to o.toString(), Store.WEATHER_AT to System.currentTimeMillis(), Store.WEATHER_ERR to null)
             true
         } catch (e: Exception) {
-            Store.put(c, Store.WEATHER_ERR to "weather: ${e.message ?: e.javaClass.simpleName}")
+            Store.put(c, Store.WEATHER_ERR to e.message ?: e.javaClass.simpleName)
             false
         }
+    }
+
+    private class CalError(msg: String) : Exception(msg)
+
+    private fun calendarMessage(e: Exception): String = when {
+        e is CalError -> e.message ?: "calendar error"
+        e is SocketTimeoutException -> "the google script took longer than 90 seconds to answer. it is usually quicker on the next try."
+        e is UnknownHostException || e is ConnectException -> "couldn't reach the calendar link. check your connection."
+        e is JSONException -> "the calendar link didn't return calendar data. check that the url is the full web app url (it ends in /exec)."
+        e.message?.startsWith("http 40") == true -> "the calendar link answered ${e.message?.removePrefix("http ")}. redeploy the web app with \"who has access\" set to anyone."
+        e.message?.startsWith("http ") == true -> "the calendar link answered ${e.message?.removePrefix("http ")}. check the url and redeploy."
+        else -> "something went wrong reaching your calendar (${e.message ?: e.javaClass.simpleName})."
     }
 
     /** Same request as the web app's bridge call (js/calendar.js), days=2. Only the fields the widget needs are cached. */
     fun calendar(c: Context): Boolean {
         val s = Store.loadSetup(c) ?: return false
         if (!s.hasCalendar) {
-            Store.put(c, Store.CALENDAR to null, Store.CAL_ERR to null)
+            Store.put(c, Store.CALENDAR to null, Store.CAL_ERR to null, Store.CAL_COUNT to null, Store.CAL_AT to null)
             return false
         }
         return try {
             val url = s.calUrl + (if (s.calUrl.contains("?")) "&" else "?") + "key=" + URLEncoder.encode(s.calKey, "UTF-8") + "&days=2"
             val j = JSONObject(get(url))
-            if (!j.optBoolean("ok", true)) throw IOException(j.optString("error", "error"))
+            if (!j.optBoolean("ok", true)) {
+                if (j.optString("error") == "unauthorized") {
+                    throw CalError("your calendar key didn't match. in home life on a device where your day shows events, copy the setup link again and paste it here.")
+                }
+                throw CalError("the calendar link answered with an error (${j.optString("error", "unknown")}).")
+            }
             val src = j.optJSONArray("events") ?: JSONArray()
             val out = JSONArray()
-            for (i in 0 until minOf(src.length(), 200)) {
+            var timed = 0
+            for (i in 0 until minOf(src.length(), 60)) {
                 val e = src.optJSONObject(i) ?: continue
                 val start = e.optString("start")
                 if (start.isEmpty()) continue
@@ -84,15 +106,18 @@ object Fetch {
                 o.put("t", e.optString("title", "").take(120))
                 o.put("s", start)
                 o.put("e", e.optString("end", start))
-                o.put("a", e.optBoolean("allDay", false))
+                val allDay = e.optBoolean("allDay", false)
+                o.put("a", allDay)
+                if (!allDay) timed++
                 val lb = e.optJSONObject("travel")?.optString("leaveBy", "") ?: ""
                 if (lb.isNotEmpty()) o.put("lb", lb)
                 out.put(o)
             }
-            Store.put(c, Store.CALENDAR to out.toString(), Store.CAL_AT to System.currentTimeMillis(), Store.CAL_ERR to null)
+            Store.put(c, Store.CALENDAR to out.toString(), Store.CAL_AT to System.currentTimeMillis(),
+                Store.CAL_COUNT to out.length().toLong(), Store.CAL_ERR to null)
             true
         } catch (e: Exception) {
-            Store.put(c, Store.CAL_ERR to "calendar: ${e.message ?: e.javaClass.simpleName}")
+            Store.put(c, Store.CAL_ERR to calendarMessage(e))
             false
         }
     }
