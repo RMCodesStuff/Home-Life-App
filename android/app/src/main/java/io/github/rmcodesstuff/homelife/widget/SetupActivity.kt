@@ -148,11 +148,21 @@ class SetupActivity : Activity() {
         planFound.text = if (plan == null) "no trip plan." else try {
             "plan: " + org.json.JSONObject(plan).optString("title").lowercase()
         } catch (e: Exception) { "no trip plan." }
-        val at = maxOf(Store.long(this, Store.WEATHER_AT), Store.long(this, Store.CAL_AT))
+        val tf = DateFormat.getTimeInstance(DateFormat.SHORT)
+        val wAt = Store.long(this, Store.WEATHER_AT)
+        val wErr = Store.str(this, Store.WEATHER_ERR)
+        val cAt = Store.long(this, Store.CAL_AT)
+        val cErr = Store.str(this, Store.CAL_ERR)
         val sb = StringBuilder()
-        sb.append("last update: ").append(if (at > 0) DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(at)) else "never")
-        val err = listOfNotNull(Store.str(this, Store.WEATHER_ERR), Store.str(this, Store.CAL_ERR)).joinToString("; ")
-        sb.append("\nlast error: ").append(if (err.isEmpty()) "none" else err)
+        sb.append("weather: ").append(
+            if (s == null) "not set up yet"
+            else if (wErr != null) "$wErr" + (if (wAt > 0) " (last good update ${tf.format(Date(wAt)).lowercase()})" else "")
+            else if (wAt > 0) "updated ${tf.format(Date(wAt)).lowercase()}" else "not fetched yet")
+        sb.append("\ncalendar: ").append(
+            if (s == null || !s.hasCalendar) "not connected"
+            else if (cErr != null) cErr
+            else if (cAt > 0) "${Store.long(this, Store.CAL_COUNT)} events \u00b7 ${tf.format(Date(cAt)).lowercase()}"
+            else "not fetched yet")
         status.text = sb.toString()
     }
 

@@ -177,6 +177,20 @@ test('manifest has the four shortcuts with real icons', async () => {
   assert.deepEqual(m.shortcuts.map((x) => x.url), ['./?jump=today', './?jump=plan', './?jump=day', './?open=settings']);
   for (const sc of m.shortcuts) for (const ic of sc.icons) assert.ok(existsSync(new URL(`../${ic.src}`, import.meta.url)), ic.src);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /home-life-v9/);
+  assert.match(sw, /home-life-v10/);
   for (const f of ['./js/verse.js', './js/verses.js', './js/versecard.js', './icons/shortcut-today.png']) assert.ok(sw.includes(`'${f}'`), f);
+});
+
+test('data: no verse opens or closes a quotation it does not contain', () => {
+  const all = [...verses.days, ...Object.values(verses.special)];
+  const count = (t, re) => (t.match(re) || []).length;
+  for (const e of all) {
+    const t = e.text;
+    const dOpen = count(t, /“/g); const dClose = count(t, /”/g);
+    if (dOpen === 0 && dClose > 0) assert.ok(!t.endsWith('”'), `${e.ref} ends with an unmatched ”`);
+    if (dClose === 0 && dOpen > 0) assert.ok(!t.startsWith('“'), `${e.ref} starts with an unmatched “`);
+    const sOpen = count(t, /‘/g); const sClose = count(t, /(?<!\p{L})’|’(?!\p{L})/gu);
+    if (sOpen === 0 && sClose > 0) assert.ok(!t.endsWith('’'), `${e.ref} ends with an unmatched ’`);
+    if (sClose === 0 && sOpen > 0) assert.ok(!t.startsWith('‘'), `${e.ref} starts with an unmatched ‘`);
+  }
 });

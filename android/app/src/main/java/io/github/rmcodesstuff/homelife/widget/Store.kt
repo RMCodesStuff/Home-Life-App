@@ -29,6 +29,7 @@ object Store {
     const val CAL_AT = "calAt"
     const val WEATHER_ERR = "weatherErr"
     const val CAL_ERR = "calErr"
+    const val CAL_COUNT = "calCount"
 
     private fun sp(c: Context) = c.applicationContext.getSharedPreferences("hl", Context.MODE_PRIVATE)
 
@@ -50,7 +51,7 @@ object Store {
     fun saveSetup(c: Context, s: Setup) {
         put(c, "name" to s.name, "lat" to s.lat, "lon" to s.lon, "tz" to s.tz, "units" to s.units,
             "calUrl" to s.calUrl, "calKey" to s.calKey,
-            WEATHER to null, CALENDAR to null, WEATHER_AT to null, CAL_AT to null, WEATHER_ERR to null, CAL_ERR to null)
+            WEATHER to null, CALENDAR to null, WEATHER_AT to null, CAL_AT to null, WEATHER_ERR to null, CAL_ERR to null, CAL_COUNT to null)
     }
 
     fun loadSetup(c: Context): Setup? {
