@@ -98,7 +98,7 @@ em { font-style: italic; }
   padding-right: max(16px, env(safe-area-inset-right));
 }
 .col { display: contents; }
-#hero, #plan, #verse, #install { order: 1; } /* the hero is first on a phone; the plan, verse and install cards follow it (DOM order) */
+#hero, #plan, #verse, #setup, #install { order: 1; } /* the hero is first on a phone; the plan, verse and install cards follow it (DOM order) */
 #rundown { order: 2; }
 #hourly { order: 3; }
 #week { order: 4; }
@@ -1013,3 +1013,34 @@ body.has-jumpbar .toast { bottom: calc(70px + env(safe-area-inset-bottom)); }
 .install-actions { display: flex; gap: 8px; }
 .install-actions .btn, .install-actions .text-btn { min-height: 44px; }
 .install-actions .text-btn { padding: 0 8px; color: var(--muted); }
+
+/* ===== v11: week plans, countdowns, finish setting up ===== */
+.wplans { grid-column: 1 / -1; margin-top: 6px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 14px; line-height: 1.3; color: var(--ink-2); }
+.wplans > .wp-line, .wplans > .wp-more { flex: 1 1 14em; min-width: 0; }
+.wplans .wp-line, .wplans summary { margin: 0; overflow-wrap: anywhere; }
+.wplans .nw { white-space: nowrap; }
+.wad { margin: 0; max-width: 100%; }
+.wad span { display: inline-block; max-width: 100%; background: var(--accent-soft); color: var(--accent); border-radius: 10px; padding: 1px 9px; font-size: 12.5px; letter-spacing: .03em; overflow-wrap: anywhere; }
+.wp-more > summary { list-style: none; cursor: pointer; padding: 13px 0; margin: -13px 0; }
+.wp-more > summary::-webkit-details-marker { display: none; }
+.wp-n { color: var(--accent); }
+.wp-more .wp-open { display: none; }
+.wp-more[open] .wp-short { display: none; }
+.wp-more[open] .wp-open { display: inline; color: var(--muted); }
+.wp-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; }
+.wp-list li { overflow-wrap: anywhere; }
+.wp-t { display: inline-block; min-width: 4.2em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wp-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+.countdowns { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; }
+.cd { background: transparent; border: 1px solid var(--line); color: var(--ink-2); border-radius: 13px; padding: 2px 9px; font-size: 12.5px; letter-spacing: .02em; line-height: 1.3; max-width: 100%; overflow-wrap: anywhere; }
+
+.setup { padding: 14px 20px 6px; }
+.setup .eyebrow { min-height: 20px; }
+.su-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.su-item { padding: 12px 0; border-top: 1px solid var(--line); }
+.su-item:first-child { border-top: 0; padding-top: 4px; }
+.su-text { margin: 0; font-size: 15px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
+.su-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+.su-actions .btn { min-height: 44px; }
+.setup .su-dismiss { padding: 0 4px; margin: 0; min-height: 44px; color: var(--muted); }

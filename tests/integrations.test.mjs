@@ -324,7 +324,7 @@ test('manifest time zone, settings defaults', () => {
   assert.equal(out.timeZone, 'America/Denver');
   assert.ok(!personalManifest(m).includes('__TIME_ZONE__'));
   assert.deepEqual(DEFAULT_SETTINGS.show, {
-    inbox: true, leaveBy: true, oura: true, tripPrep: true, parks: true, rundown: true, birthdays: true, speak: true, dinner: true, workout: true, kidTips: true, radar: true, dust: true,
+    inbox: true, leaveBy: true, oura: true, tripPrep: true, parks: true, rundown: true, birthdays: true, speak: true, dinner: true, workout: true, kidTips: true, radar: true, dust: true, countdowns: true, setup: true,
   });
   assert.equal(DEFAULT_SETTINGS.phoenix.power.enabled, false, 'power peak is off by default');
   assert.equal(DEFAULT_SETTINGS.phoenix.watering.enabled, false, 'watering is off by default');

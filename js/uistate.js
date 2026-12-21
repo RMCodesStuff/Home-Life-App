@@ -13,6 +13,7 @@ export const ui = {
   rows: new Map(), // plan row id -> expanded (user choice)
   todo: null, // plan to-do list open (user choice), null = use the rule
   rd: {}, // rundown section key -> open
+  wk: new Set(), // week days (dates) whose plans are expanded
 };
 
 /** First `limit` chips; the rest are hidden behind a "+N more" button until `expanded`. */

@@ -81,6 +81,12 @@ function chipsHTML(items, fade = '') {
 /** A paragraph clamped to 3 lines with a more / less button (the button shows only when the text overflows: see syncClamps). */
 const narrativeHTML = (html, fade = '') => `<p class="narrative${ui.narrative ? '' : ' is-clamped'}${fade}" data-clamp>${html}</p>
     <button class="text-btn more-btn" type="button" data-toggle="narrative" aria-expanded="${ui.narrative ? 'true' : 'false'}" hidden>${ui.narrative ? 'less' : 'more'}</button>`;
+/** Up to three small "coming up" pills under the chips (view.countdowns, from countdowns.js). */
+export function countdownsHTML(view) {
+  const list = view.countdowns;
+  if (!list || !list.length) return '';
+  return `<ul class="countdowns" aria-label="coming up">${list.map((c) => `<li class="cd">${esc(c.text)}</li>`).join('')}</ul>`;
+}
 /** The chip that jumps to the plan: what's next and when. */
 function planNextChip(view) {
   const p = view.plan;
@@ -188,6 +194,7 @@ export function heroHTML(view) {
     w.inbox_chip ? `<li class="chip">${icon('inbox', { size: 16 })}<b>inbox</b><span>${esc(w.inbox_chip)}</span></li>` : '',
     ...extra.filter((c) => c.after !== 'leave').map(chipHTML),
   ].filter(Boolean), fade)}
+    ${countdownsHTML(view)}
     <div class="hero-foot">
       <span>${footParts.join(' · ')}</span>
       ${footButtons(view)}
@@ -259,6 +266,7 @@ export function tomorrowHeroHTML(view) {
     <h1 class="headline${fade}">${esc(t.headline_lead)} <em>${esc(t.headline_accent)}</em></h1>
     ${narrativeHTML(prose(t.narrative), fade)}
     ${chipsHTML(chips, fade)}
+    ${countdownsHTML(view)}
     <div class="hero-foot">
       <span>${foot.join(' · ')}</span>
       ${footButtons(view)}
@@ -528,6 +536,34 @@ export function waitingHTML(view) {
 }
 
 // ---------- the week ----------
+const WK_MAX_TITLE = 28;
+const planTitle = (t, max = WK_MAX_TITLE) => {
+  const s = String(t || '').toLowerCase().replace(/[\p{Extended_Pictographic}\uFE0F]/gu, '').replace(/\s+/g, ' ').trim() || 'event';
+  return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+};
+/** One day's plans for the week card: timed events (today: not yet ended) and the first all-day one. Pure. `events` are localized. */
+export function weekPlans(events, date, now) {
+  const today = datePart(now);
+  const timed = (events || []).filter((e) => !e.allDay && e.date === date).sort((a, b) => a.ls.localeCompare(b.ls))
+    .filter((e) => date !== today || e.le > now || (e.le === e.ls && e.ls >= now));
+  const allDay = (events || []).find((e) => e.allDay && e.dates && e.dates.includes(date)) || null;
+  return { timed, allDay };
+}
+/** The plans under a day's weather row ('' when the day is free). More than two timed events: tap to see them all. */
+export function weekPlansHTML(events, date, now) {
+  const { timed, allDay } = weekPlans(events, date, now);
+  if (!timed.length && !allDay) return '';
+  const item = (e) => `<span class="nw">${esc(fmtClock(e.ls))} ${esc(planTitle(e.title))}</span>`;
+  const tag = allDay ? `<p class="wad"><span>all day · ${esc(planTitle(allDay.title))}</span></p>` : '';
+  if (!timed.length) return `<div class="wplans">${tag}</div>`;
+  if (timed.length <= 2) return `<div class="wplans">${tag}<p class="wp-line">${timed.map(item).join(' · ')}</p></div>`;
+  const rest = timed.length - 2;
+  const all = timed.map((e) => `<li><span class="wp-t">${esc(fmtClock(e.ls))}</span> ${esc(planTitle(e.title, 40))}</li>`).join('');
+  return `<div class="wplans">${tag}<details class="wp-more" data-date="${esc(date)}"${ui.wk.has(date) ? ' open' : ''}>
+    <summary><span class="wp-short">${timed.slice(0, 2).map(item).join(' · ')} · <span class="wp-n">+${rest} more</span></span><span class="wp-open">${timed.length} plans <span class="wp-n">hide</span></span></summary>
+    <ul class="wp-list">${all}</ul></details></div>`;
+}
+
 export function weekHTML(view) {
   const { ctx, written } = view;
   const today = datePart(ctx.now);
@@ -563,6 +599,7 @@ export function weekHTML(view) {
       <span class="wlo">${deg(lo)}</span>
       <span class="wbar" aria-hidden="true"><span class="wfill" style="${fill}"></span></span>
       <span class="whi">${deg(hi)}</span>
+      ${weekPlansHTML(ctx.events, x.date, ctx.now)}
       ${park ? `<p class="wpark">${icon('ferris', { size: 13 })}<span>${esc(park)}</span></p>` : ''}
       ${notes.get(x.date) ? `<p class="wnote${fade}">${prose(notes.get(x.date))}</p>` : ''}
     </li>`;

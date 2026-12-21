@@ -26,6 +26,8 @@ import { offerSetupFromHash } from './js/setupui.js';
 import { verseFor, shareText, spokenVerse, normalizeVerseSettings } from './js/verse.js';
 import { verseCardHTML, installCardHTML, installCardWanted, installDismissed, dismissInstall, clearInstallDismissal } from './js/versecard.js';
 import { loadPlan, savePlan, clearPlan, loadDone, saveDone, setDone, composePlan } from './js/plan.js';
+import { countdowns } from './js/countdowns.js';
+import { setupIssues, visibleIssues, loadDismissed, dismissIssue, setupCardHTML } from './js/setupcheck.js';
 import { initPlanUI, initPlanSheet, openPlanSheet, offerPlanFromHash } from './js/planui.js';
 
 const AI_MAX_AGE = 3 * 3600 * 1000;
@@ -42,6 +44,7 @@ const els = {
   toast: document.getElementById('toast'),
   jump: document.getElementById('jumpbar'),
   verse: document.getElementById('verse'),
+  setup: document.getElementById('setup'),
   install: document.getElementById('install'),
 };
 
@@ -54,6 +57,7 @@ const state = {
   tripModels: {},
   cal: null, // {events, fetchedAt}
   calError: null,
+  calFails: 0, // consecutive refreshes where the calendar didn't answer
   travel: null,
   ai: null, // {fp, at, result}
   aiError: null,
@@ -187,8 +191,14 @@ function buildView({ fade = false } = {}) {
   }
   written = { ...written, fine: fineWithHome(written.fine, homeFx.fine, today) };
   state.planWaits = trip.park.filter((p) => p.date === today).flatMap((p) => p.waits);
+  const cds = s.show.countdowns === false ? [] : countdowns({
+    today,
+    trips: state.travel ? state.travel.trips : [],
+    birthdays: s.show.birthdays !== false && bridge ? bridge.birthdays : null,
+  });
   return {
     status: 'ready',
+    countdowns: cds,
     plan: planView(!!tomorrow),
     home: homeFx,
     radar,
@@ -236,9 +246,20 @@ function currentVerse() {
   if (!state.verses || !state.verseDay || !state.settings.home || normalizeVerseSettings(state.settings.verse).enabled === false) return null;
   return verseFor(state.verseDay, state.verses);
 }
+/** What is still unfinished on this device (minus what was dismissed in the last 14 days). */
+function currentSetupIssues() {
+  const s = state.settings;
+  if (!state.home || !state.verseDay || !s.home || s.show.setup === false) return [];
+  const b = state.cal && state.cal.bridge;
+  return visibleIssues(setupIssues({
+    hasCalendarUrl: !!s.calendar.url, calError: state.calError, calFails: state.calFails, bridge: b || null, show: s.show,
+    mealStatus: state.mealStatus, rackStatus: state.rackStatus, hasRackData: !!currentSummary(), today: state.verseDay,
+  }), loadDismissed());
+}
 function paintCards() {
   const v = currentVerse();
   setCard(els.verse, v ? verseCardHTML(v, state.settings) : '');
+  setCard(els.setup, setupCardHTML(currentSetupIssues()));
   const want = installCardWanted({ standalone: isStandalone(), hasHome: !!state.settings.home, hasPrompt: !!state.installEvent, dismissed: installDismissed() });
   setCard(els.install, want ? installCardHTML() : '');
 }
@@ -509,8 +530,8 @@ async function refresh({ manual = false } = {}) {
     if (cal.status === 'fulfilled') {
       if (cal.value) applyCalendar(cal.value, { from: fromReq, trip: tripReq });
       else state.cal = null;
-      state.calError = null;
-    } else state.calError = cal.reason || { kind: 'network' };
+      state.calError = null; state.calFails = 0;
+    } else { state.calError = cal.reason || { kind: 'network' }; state.calFails += 1; }
     render();
     refreshStatus();
     if (state.home) {
@@ -648,7 +669,7 @@ function onSettingsSaved(st, kind) {
       break;
     case 'calendar':
       if (!state.settings.calendar.url) {
-        state.cal = null; state.calError = null;
+        state.cal = null; state.calError = null; state.calFails = 0;
         runTravel(0).then(() => loadTripModels(true)).then(() => render()); // a manual trip survives without the calendar
         render();
       }
@@ -669,7 +690,7 @@ function applySetupSettings(merged) {
   state.settings = cloneSettings(merged);
   saveSettings(state.settings);
   applyTheme(state.settings.theme);
-  state.cal = null; state.calError = null; state.ai = null; state.aiError = null; state.aiFailAt = 0;
+  state.cal = null; state.calError = null; state.calFails = 0; state.ai = null; state.aiError = null; state.aiFailAt = 0;
   rebuildSettings();
   if (!state.settings.home) { state.home = null; state.travel = null; state.tripModels = {}; render(); return; }
   onSettingsSaved(state.settings, 'home');
@@ -792,6 +813,8 @@ function wire() {
     else if (a === 'open-plan') openPlanSheet();
     else if (a === 'share-verse') shareVerse();
     else if (a === 'install-app') installApp();
+    else if (a === 'setup-open') openSettings(b.dataset.section);
+    else if (a === 'setup-dismiss') { dismissIssue(b.dataset.id); paintCards(); }
     else if (a === 'install-dismiss') { dismissInstall(); paintCards(); }
     else if (a === 'speak') {
       toggleSpeech(speechText(buildView()), { onChange: (on) => { state.speaking = on; render(); } });
@@ -815,6 +838,10 @@ function wire() {
   });
   document.addEventListener('toggle', (e) => {
     if (e.target.matches && e.target.matches('details.alert')) state.alertOpen = e.target.open;
+  }, true);
+  document.addEventListener('toggle', (e) => {
+    const t = e.target;
+    if (t.matches && t.matches('details.wp-more') && t.dataset.date) { if (t.open) ui.wk.add(t.dataset.date); else ui.wk.delete(t.dataset.date); }
   }, true);
   document.addEventListener('toggle', (e) => {
     if (e.target.matches && e.target.matches('details.fine-more')) setFineOpen(e.target.open);

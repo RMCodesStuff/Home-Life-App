@@ -31,7 +31,7 @@ export const DEFAULT_SETTINGS = {
   // app-side switches for the extras
   show: {
     inbox: true, leaveBy: true, oura: true, tripPrep: true, parks: true,
-    rundown: true, birthdays: true, speak: true, dinner: true, workout: true, kidTips: true, radar: true, dust: true,
+    rundown: true, birthdays: true, speak: true, dinner: true, workout: true, kidTips: true, radar: true, dust: true, countdowns: true, setup: true,
   },
   calendars: {}, // per calendar name: {label?, color?, show?} (see calendars.js)
   evening: { enabled: true, start: '18:00' }, // after `start`, the hero shows tomorrow's edition

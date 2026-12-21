@@ -101,6 +101,12 @@ A plan is one JSON document (`"v": 1, "kind": "home-life-plan"`) with an `id`, `
 
 Add a plan by opening a link of the form `https://<your-pages-site>/#plan=<payload>`, where the payload is `z.` plus base64url of the deflate-raw compressed JSON (or `j.` plus plain base64url). The app clears the link from the address bar and asks before adding it. In settings -> **Trip plan** you can paste a link, a bare payload or the raw JSON, **copy link for another device**, **show plan**, or **remove plan**. The plan and its check-offs are stored only in this browser's localStorage (`hl.plan`, `hl.plan.done.<id>`); they are not part of the setup link and nothing is sent anywhere, so keep the link itself private and never commit a plan to this repo.
 
+## The week's plans, countdowns, and "finish setting up"
+
+- **The week shows your plans.** Under each day's weather, the calendar events for that day: up to two timed ones (`9am dentist · 5pm dinner with sam`), `+N more` when there are more (tap the day to see them all), and the first all-day event as a small tag. Free days show nothing extra; today skips events that already ended.
+- **Countdowns.** Up to three small pills under the hero chips for what is coming in the next 60 days: US holidays (computed on the device), the next trip, and birthdays from the script. Turn them off in Settings → Display → show countdowns.
+- **Finish setting up.** A small card after the verse that lists only what is broken or unfinished on this device (no calendar, a private key that doesn't match the script, an outdated script, gmail or birthdays not enabled in the script, meal plan or rack timer not connected, no morning rundown yet), each with one button. Each item can be dismissed for 14 days. Hidden when nothing is left; Settings → Display → show setup reminders turns it off.
+
 ## Daily verse
 
 A small card under the hero shows one verse a day. The list is 366 hand-picked verses, one per calendar day (the same verse every year on the same date), with their own verses for Palm Sunday, Good Friday, Easter and US Thanksgiving. The text is the Berean Standard Bible, which is in the public domain. The date is where you are today, like the hero (the evening edition does not move it). "read in context" opens the passage in the Bible app (YouVersion) or Bible Gateway, in the translation you choose (NIV by default; ESV, NLT, CSB, NKJV, KJV or BSB); "share" uses the phone's share sheet or copies the verse. Settings -> Daily verse turns it off or changes the links, and "read it to me" adds the verse.

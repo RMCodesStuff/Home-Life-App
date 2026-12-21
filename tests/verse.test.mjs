@@ -177,7 +177,7 @@ test('manifest has the four shortcuts with real icons', async () => {
   assert.deepEqual(m.shortcuts.map((x) => x.url), ['./?jump=today', './?jump=plan', './?jump=day', './?open=settings']);
   for (const sc of m.shortcuts) for (const ic of sc.icons) assert.ok(existsSync(new URL(`../${ic.src}`, import.meta.url)), ic.src);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /home-life-v10/);
+  assert.match(sw, /home-life-v11/);
   for (const f of ['./js/verse.js', './js/verses.js', './js/versecard.js', './icons/shortcut-today.png']) assert.ok(sw.includes(`'${f}'`), f);
 });
 
