@@ -213,6 +213,8 @@ function markup(s) {
       <fieldset class="seg"><legend>units</legend>${seg('units', [['imperial', '°F'], ['metric', '°C']], s.units)}</fieldset>
       <fieldset class="seg"><legend>theme</legend>${seg('theme', [['auto', 'auto'], ['dark', 'dark'], ['light', 'light']], s.theme)}</fieldset>
       <label class="switch" for="show-speak"><input type="checkbox" id="show-speak"${s.show.speak !== false ? ' checked' : ''}> read it to me button</label>
+      <label class="switch" for="show-countdowns"><input type="checkbox" id="show-countdowns"${s.show.countdowns !== false ? ' checked' : ''}> show countdowns (holidays, trips, birthdays)</label>
+      <label class="switch" for="show-setup"><input type="checkbox" id="show-setup"${s.show.setup !== false ? ' checked' : ''}> show setup reminders</label>
     </section>
 
     <section class="set-sec" id="set-install" aria-labelledby="set-install-h">
@@ -473,7 +475,7 @@ function build() {
     refreshStatus();
   });
   toggle('show-tripprep', 'tripPrep'); toggle('show-parks', 'parks');
-  toggle('show-rundown', 'rundown'); toggle('show-birthdays', 'birthdays'); toggle('show-speak', 'speak');
+  toggle('show-rundown', 'rundown'); toggle('show-birthdays', 'birthdays'); toggle('show-speak', 'speak'); toggle('show-countdowns', 'countdowns'); toggle('show-setup', 'setup');
   wireExtras({ dialog, api, toggle });
   wireSetup({ dialog, api });
   wirePlanSettings({ dialog });
