@@ -17,7 +17,7 @@ fun clock(h24: Int, m: Int): String {
 }
 
 /** One line of the "up next" list. `attention` rows open the setup screen when tapped. */
-class Row(val text: String, val attention: Boolean = false)
+class Row(val text: String, val attention: Boolean = false, val muted: Boolean = false)
 
 /** ISO with an offset or Z, or a bare local date-time (read in `zone`). Null when it is neither. */
 private fun instant(s: String, zone: ZoneId): Instant? {

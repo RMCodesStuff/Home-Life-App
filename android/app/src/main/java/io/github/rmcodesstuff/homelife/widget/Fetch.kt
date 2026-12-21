@@ -45,6 +45,7 @@ object Fetch {
             val url = String.format(Locale.US,
                 "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f" +
                     "&current=temperature_2m,apparent_temperature,weather_code,is_day" +
+                    "&hourly=temperature_2m,weather_code" +
                     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
                     "&temperature_unit=%s&timezone=auto&forecast_days=2",
                 s.lat, s.lon, if (s.metric) "celsius" else "fahrenheit")
@@ -59,6 +60,23 @@ object Fetch {
             num(daily?.optJSONArray("temperature_2m_max"), 0)?.let { o.put("hi", it) }
             num(daily?.optJSONArray("temperature_2m_min"), 0)?.let { o.put("lo", it) }
             num(daily?.optJSONArray("precipitation_probability_max"), 0)?.let { o.put("pop", it.toInt()) }
+            // tomorrow, and the next ~48 hours (local wall-clock times), for the widget's weather rows
+            num(daily?.optJSONArray("temperature_2m_max"), 1)?.let { o.put("d1hi", it) }
+            daily?.optJSONArray("weather_code")?.let { if (it.length() > 1 && !it.isNull(1)) o.put("d1code", it.optInt(1)) }
+            num(daily?.optJSONArray("precipitation_probability_max"), 1)?.let { o.put("d1pop", it.toInt()) }
+            if (j.has("utc_offset_seconds")) o.put("off", j.optInt("utc_offset_seconds"))
+            val ht = j.optJSONObject("hourly")
+            val times = ht?.optJSONArray("time")
+            val temps = ht?.optJSONArray("temperature_2m")
+            val codes = ht?.optJSONArray("weather_code")
+            if (times != null && temps != null && codes != null) {
+                val hrs = JSONArray()
+                for (i in 0 until minOf(times.length(), temps.length(), codes.length(), 48)) {
+                    if (temps.isNull(i) || codes.isNull(i)) continue
+                    hrs.put(JSONArray().put(times.getString(i)).put(temps.getDouble(i)).put(codes.getInt(i)))
+                }
+                o.put("hrs", hrs)
+            }
             Store.put(c, Store.WEATHER to o.toString(), Store.WEATHER_AT to System.currentTimeMillis(), Store.WEATHER_ERR to null)
             true
         } catch (e: Exception) {

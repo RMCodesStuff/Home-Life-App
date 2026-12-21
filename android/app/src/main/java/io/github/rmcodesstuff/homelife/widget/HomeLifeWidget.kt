@@ -62,7 +62,7 @@ object WidgetRender {
         }
     }
 
-    private fun weatherWord(code: Int?, day: Boolean): String = when (code) {
+    fun weatherWord(code: Int?, day: Boolean): String = when (code) {
         null -> ""
         0 -> if (day) "sunny" else "clear"
         1 -> if (day) "mostly sunny" else "mostly clear"
@@ -121,12 +121,23 @@ object WidgetRender {
         val rows = ArrayList(NextUp.rows(c, setup, now, 4))
         val calErr = Store.str(c, Store.CAL_ERR)
         if (setup.hasCalendar) {
-            if (calErr != null) rows.add(Row("calendar needs attention \u00b7 tap to fix", attention = true))
+            if (calErr != null) rows.add(Row(attentionText(calErr), attention = true))
             else if (rows.isEmpty() && Store.long(c, Store.CAL_AT) == 0L) rows.add(Row("loading calendar\u2026"))
         }
         if (rows.isEmpty()) rows.add(Row("nothing else on today"))
+        if (wx != null) rows.addAll(WxRows.rows(wx, now))
         val verse = Verse.forDate(c, now.atZone(setup.zone).toLocalDate())
         return Model(setup, setup.name.lowercase(Locale.US), temp, cond, hilo.toString(), updated, rows, verse)
+    }
+
+    /** A few words on why the calendar failed (the full message is on the setup screen). */
+    private fun attentionText(err: String): String = when {
+        err.contains("key didn't match") -> "calendar key didn't match \u00b7 tap to fix"
+        err.contains("took longer") -> "calendar timed out \u00b7 tap to retry"
+        err.contains("couldn't reach") -> "calendar offline \u00b7 tap to retry"
+        err.contains("didn't return calendar data") -> "calendar link isn't right \u00b7 tap to fix"
+        err.contains("answered") -> "calendar link error \u00b7 tap to fix"
+        else -> "calendar needs attention \u00b7 tap to fix"
     }
 
     /** Verse lines that fit under `nRows` list rows at this height (estimates in dp; a layout is never taller than the widget). */
@@ -177,7 +188,7 @@ object WidgetRender {
             }
             rv.setViewVisibility(id, View.VISIBLE)
             rv.setTextViewText(id, row.text)
-            rv.setTextColor(id, c.getColor(if (row.attention) R.color.muted else R.color.ink))
+            rv.setTextColor(id, c.getColor(if (row.attention || row.muted) R.color.muted else R.color.ink))
             rv.setOnClickPendingIntent(id, if (row.attention) setupIntent else open)
         }
         val lines = verseLines(kind, hDp, shown)
