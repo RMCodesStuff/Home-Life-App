@@ -17,14 +17,7 @@ import java.util.concurrent.TimeUnit
 class FetchWorker(private val ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
     override fun doWork(): Result {
         val kind = inputData.getString("kind") ?: "all"
-        if (kind != "calendar") {
-            Fetch.weather(ctx)
-            WidgetRender.updateAll(ctx)
-        }
-        if (kind != "weather") {
-            Fetch.calendar(ctx)
-            WidgetRender.updateAll(ctx)
-        }
+        Fetch.run(ctx, kind != "calendar", kind != "weather") { WidgetRender.updateAll(ctx) }
         return Result.success()
     }
 }

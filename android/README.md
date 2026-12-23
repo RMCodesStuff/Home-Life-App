@@ -1,23 +1,45 @@
 # Home Life widget (Android)
 
-A small native companion app whose only job is an Android home-screen widget for the Home Life web app
-(Chrome cannot give a web app a widget). The widget shows the weather at home, the next trip-plan stop or calendar
-event, and the daily verse. Tapping it opens `https://rmcodesstuff.github.io/Home-Life-App/`.
+A small native companion app whose only job is an Android home screen widget for the Home Life web app (Chrome cannot give a
+web app a widget). The widget shows the temperature, what is next, and the days ahead. Tapping it opens
+`https://rmcodesstuff.github.io/Home-Life-App/`.
 
 Users get the APK from the install page, `android/index.html` (served at `/Home-Life-App/android/`).
 
+## Setup
+
+- **One tap:** the web app links to `homelife://setup?d=<payload>[&p=<plan payload>]`. `d` is the same base64url payload as a
+  `#setup=` link (`js/devicesetup.js`), `p` a `#plan=` payload (`z.…`/`j.…`, `js/plan.js`). Any web page can send such a link,
+  so the app shows what it found and applies nothing until "use this setup" is tapped.
+- **By hand:** paste a setup link, its payload or the JSON.
+
+Home, units, calendar url and key, the manual trip and hidden trips are kept in private SharedPreferences only.
+
 ## How it works
 
-- `SetupActivity`: paste the web app's device link (`#setup=<base64url JSON>`, see `js/devicesetup.js`) and optionally a
-  trip plan link (`#plan=z.…`/`j.…`, see `js/plan.js`). Home, units and calendar url/key are kept in private
-  SharedPreferences only.
-- `FetchWorker` (WorkManager): weather from Open-Meteo every 30 min, calendar (same `?key=…&days=2` request as
-  `js/calendar.js`) every 60 min, plus on save/refresh. Network constraint, 90 s timeouts. Results are cached; the widget
-  renders only from the cache, so it shows the last data when offline.
-- `HomeLifeWidget` / `WidgetRender`: RemoteViews, resizable (2x2 to 4x3). Layout adapts to the size reported by the launcher.
-- `Verse`: the same slot/special-day rules as `data/verses.json` (leap-year slots, Palm Sunday, Good Friday, Easter,
-  Thanksgiving). `data/verses.json` at the repo root is bundled as an asset; if it is missing the verse line hides.
+- `FetchWorker` (WorkManager): seven days of weather from Open-Meteo every 30 min, 14 days of calendar (the same
+  `?key=…&days=14&from=lat,lon` request as `js/calendar.js`) every 60 min, plus on setup and refresh. Results are cached and
+  the widget renders only from the cache, so it shows the last data when offline. Errors are stored as a code, never as a
+  message that could hold the url.
+- `Travel.kt`: where you are, from the flights on the calendar (the rules of `js/travel.js`), using `data/airports.json`. Away,
+  the widget shows that place's weather, name and times. No airport match means home.
+- `HomeLifeWidget` / `WidgetRender`: RemoteViews, resizable from one short row up. On Android 12+ each size the launcher
+  reports gets its own views; before that, one for portrait and one for landscape.
+  - `Space.kt` hands out the height: header, calendar problem, next event, five days, more events (up to 5 rows over 2 days),
+    hours, verse. Hours show when there are no events, or to fill a tall widget with a sparse calendar.
+  - Under 250dp wide: header and the next event. Too short for that: a single row.
+- `SetupActivity`: not set up, set up (what was last fetched and what to do if it failed), or confirming a link.
+- `Verse`: the slot and special day rules of `data/verses.json`. It is only shown when the whole verse fits.
+- `data/` at the repo root is bundled as assets.
 - Dependencies: Kotlin stdlib, `androidx.core:core-ktx`, `androidx.work:work-runtime-ktx`. Permission: `INTERNET` only.
+
+Plain Kotlin (no Android classes): `Travel.kt`, `NextUp.kt` (what comes next, by day) and `Space.kt`.
+
+## Icons and preview
+
+`node tools/build-widget-icons.mjs` writes the vector drawables (`res/drawable/wx_*.xml`, `ic_refresh.xml`) from `js/icons.js`.
+Run it after changing those icons and commit the result. The widget picker shows `res/layout/widget_preview.xml`; older
+launchers show `res/drawable-nodpi/widget_preview.png` (and `-night`), a picture of that layout.
 
 ## The signing keystore is committed on purpose
 

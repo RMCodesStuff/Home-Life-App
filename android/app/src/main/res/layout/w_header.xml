@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Temperature, today, and on the right the place and data time (that block refreshes). -->
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="horizontal"
+    android:id="@+id/header"
+    android:layout_width="match_parent"
+    android:layout_height="50dp"
+    android:baselineAligned="false">
+    <LinearLayout
+        android:orientation="horizontal"
+        android:id="@+id/now"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:focusable="true">
+        <TextView
+            android:id="@+id/temp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="44dp"
+            android:textColor="@color/ink"
+            android:includeFontPadding="false"
+            android:fontFamily="serif"
+            android:layout_marginBottom="-4dp"
+            android:importantForAccessibility="no"
+            android:maxLines="1"
+            android:ellipsize="end" />
+        <LinearLayout
+            android:orientation="vertical"
+            android:id="@+id/column"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="8dp"
+            android:importantForAccessibility="noHideDescendants">
+            <TextView
+                android:id="@+id/cond"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="15sp"
+                android:textColor="@color/ink"
+                android:includeFontPadding="false"
+                android:minHeight="20sp"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:ellipsize="end" />
+            <TextView
+                android:id="@+id/hilo"
+                android:layout_width="match_parent"
+                android:layout_height="18sp"
+                android:textSize="13sp"
+                android:textColor="@color/muted"
+                android:includeFontPadding="false"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:ellipsize="end" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout
+        android:orientation="vertical"
+        android:id="@+id/refresh"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:minWidth="48dp"
+        android:gravity="center_vertical|end"
+        android:focusable="true">
+        <TextView
+            android:id="@+id/place"
+            android:layout_width="wrap_content"
+            android:layout_height="19sp"
+            android:textSize="13sp"
+            android:textColor="@color/accent"
+            android:includeFontPadding="false"
+            android:gravity="center_vertical"
+            android:maxWidth="112dp"
+            android:importantForAccessibility="no"
+            android:maxLines="1"
+            android:ellipsize="end" />
+        <LinearLayout
+            android:orientation="horizontal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical">
+            <TextView
+                android:id="@+id/updated"
+                android:layout_width="wrap_content"
+                android:layout_height="16sp"
+                android:textSize="12sp"
+                android:textColor="@color/muted"
+                android:includeFontPadding="false"
+                android:gravity="center_vertical"
+                android:importantForAccessibility="no"
+                android:maxLines="1"
+                android:ellipsize="end" />
+            <ImageView
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:layout_marginStart="5dp"
+                android:src="@drawable/ic_refresh"
+                android:importantForAccessibility="no" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>
