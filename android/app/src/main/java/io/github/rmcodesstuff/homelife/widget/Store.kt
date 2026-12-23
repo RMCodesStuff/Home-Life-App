@@ -20,6 +20,8 @@ data class Setup(
     val calKey: String,
     val tripManual: ManualTrip? = null,
     val tripIgnore: List<Ignore> = emptyList(),
+    /** Names of the calendars switched off in the app. */
+    val hidden: Set<String> = emptySet(),
 ) {
     val metric get() = units == "metric"
     val hasCalendar get() = calUrl.isNotBlank() && calKey.isNotBlank()
@@ -67,7 +69,7 @@ object Store {
         val ignore = JSONArray()
         s.tripIgnore.forEach { ignore.put(JSONObject().put("id", it.id).put("city", it.city).put("until", it.until)) }
         put(c, "name" to s.name, "lat" to s.lat, "lon" to s.lon, "tz" to s.tz, "units" to s.units,
-            "calUrl" to s.calUrl, "calKey" to s.calKey, "tripManual" to manual, "tripIgnore" to ignore.toString(),
+            "calUrl" to s.calUrl, "calKey" to s.calKey, "tripManual" to manual, "tripIgnore" to ignore.toString(), "hidden" to JSONArray(s.hidden).toString(),
             WEATHER to null, CALENDAR to null, WEATHER_AT to null, CAL_AT to null, WEATHER_ERR to null, CAL_ERR to null)
     }
 
@@ -76,7 +78,14 @@ object Store {
         val lon = str(c, "lon")?.toDoubleOrNull() ?: return null
         return Setup(str(c, "name") ?: "", lat, lon, str(c, "tz") ?: "", str(c, "units") ?: "imperial",
             str(c, "calUrl") ?: "", str(c, "calKey") ?: "",
-            json(c, "tripManual")?.let { manualTripOf(it) }, ignoreList(str(c, "tripIgnore")))
+            json(c, "tripManual")?.let { manualTripOf(it) }, ignoreList(str(c, "tripIgnore")), names(str(c, "hidden")))
+    }
+
+    private fun names(text: String?): Set<String> = try {
+        val a = JSONArray(text ?: "[]")
+        (0 until a.length()).map { a.getString(it) }.toSet()
+    } catch (e: Exception) {
+        emptySet()
     }
 
     fun json(c: Context, k: String): JSONObject? = try { str(c, k)?.let { JSONObject(it) } } catch (e: Exception) { null }

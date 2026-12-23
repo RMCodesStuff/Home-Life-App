@@ -120,7 +120,7 @@ export const widget = {
   live: {
     steps: (c) => (isAndroid()
       ? card(`<ol class="steps plain"><li><a class="btn" data-k="apk" href="./android/">1 get the app</a></li><li>${widgetLinkHTML(c, '2 set up the widget', 'btn btn-accent')}</li></ol>
-          ${note('do step 2 again whenever you change your home or key.')}`)
+          ${note('do step 2 again when you change your home, key or calendars.')}`)
       : card('<p>open this page on your android phone.</p><div class="acts"><a class="btn" data-k="apk" href="./android/">about the widget app</a></div>')),
   },
 };

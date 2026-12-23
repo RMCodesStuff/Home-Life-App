@@ -144,7 +144,7 @@ object Fetch {
                 if (out.length() >= MAX_EVENTS) break
                 val e = src.optJSONObject(i) ?: continue
                 val start = e.optString("start")
-                if (start.isEmpty()) continue
+                if (start.isEmpty() || e.optString("calendar") in s.hidden) continue
                 val o = JSONObject()
                 o.put("t", e.optString("title", "").take(120))
                 o.put("l", e.optString("location", "").take(200))

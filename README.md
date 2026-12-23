@@ -18,7 +18,7 @@ In the evening the page turns to **tomorrow** (tap "tonight" to go back).
 
 The speaker button reads the day aloud. Calendar labels and colors show whose event it is (see "A second person's view"). Phoenix extras (power peak hours, watering advice, dust warnings) are opt-in.
 
-It is travel-aware. If your calendar shows a trip (a hotel stay, or events far from home), or you add one in settings, the app uses the forecast for where you will be on those days.
+It is travel-aware. If your calendar shows a trip (a flight, a hotel stay, or events far from home), or you add one in settings, the app uses the forecast for where you will be on those days.
 
 It is a static site with no build step and no backend. You can install it from Chrome like an app.
 
@@ -79,7 +79,7 @@ Settings -> Google -> **private key** shows the key this device uses (hidden unt
 
 ## Trips, trip prep and park days
 
-Trips are spotted from your calendar. To add one by hand (it works before Google is connected too): settings -> **Trips**, search for the city, pick the day you leave and the day you get back, then **save trip**. A trip you add wins over calendar trips on the same dates; **remove trip** turns it off.
+Trips are spotted from your calendar. A flight is enough, even when only the one home is on it. To add one by hand (it works before Google is connected too): settings -> **Trips**, search for the city, pick the day you leave and the day you get back, then **save trip**. A trip you add wins over calendar trips on the same dates; **remove trip** turns it off.
 
 From 3 days before you leave through the departure day, the second card starts with **Trip prep**:
 
@@ -139,7 +139,7 @@ The rack timer (same site, so same browser storage) leaves a small summary for t
 
 ## A second person's view: calendars and whose event
 
-Settings -> **Calendars** lists the calendars your script sends. Give each a short label and one of five colors (your busiest calendar has no tag; others are tagged with their name, like `sam`), and switch off any calendar to hide it everywhere: your day, trip detection, leave-by times, the workout window and tomorrow's edition.
+Settings -> **Calendars** lists the calendars your script sends. Give each a short label and one of five colors (your busiest calendar has no tag; others are tagged with their name, like `sam`), and switch off any calendar to hide it everywhere: your day, trip detection, leave-by times, the workout window and tomorrow's edition. (For the Android widget, tap **set up the widget** again after a change.)
 
 A second person's view is the same app on their phone: they install it, open the setup link you send them (see "Using more than one device"; or they deploy their own script for their own calendars and inbox), they pick their calendars in settings -> Calendars, and turn off what isn't theirs (waiting on you, Oura, the workout, the rundown) with the switches in settings.
 

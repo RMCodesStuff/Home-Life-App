@@ -58,8 +58,13 @@ fun parseSetup(input: String): Parsed<Setup> {
     val name = home.optString("name", "").take(80).ifBlank { "home" }
     return Parsed(Setup(name, lat, lon, home.optString("timezone", "").take(60), units, calUrl, calKey,
         trip?.optJSONObject("manual")?.let { manualTripOf(it) },
-        ignoreList(trip?.optJSONArray("ignore")?.toString(), LocalDate.now().minusDays(1))), null)
+        ignoreList(trip?.optJSONArray("ignore")?.toString(), LocalDate.now().minusDays(1)),
+        hiddenCalendars(s.optJSONObject("calendars"))), null)
 }
+
+/** The app keeps `{calendar name: {show: false}}` for the ones switched off there. */
+private fun hiddenCalendars(o: JSONObject?): Set<String> =
+    o?.keys()?.asSequence()?.filter { o.optJSONObject(it)?.optBoolean("show", true) == false }?.take(60)?.toSet() ?: emptySet()
 
 /** What `homelife://setup?d=<setup payload>[&p=<plan payload>]` carries. */
 class DeepLink(val setup: Setup, val plan: String?)
