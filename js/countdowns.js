@@ -1,4 +1,4 @@
-// "Coming up" pills under the hero chips: US holidays (computed), the next trip, and birthdays. Pure.
+// "Coming up" on the week page: US holidays (computed), the next trip, and birthdays. Pure.
 import { diffDays } from './time.js';
 
 const p2 = (n) => String(n).padStart(2, '0');
@@ -36,8 +36,8 @@ export function holidays(y) {
   ];
 }
 
-/** "4 days", "tomorrow", "today". */
-export const whenWords = (days) => (days === 0 ? 'today' : days === 1 ? 'tomorrow' : `${days} days`);
+/** "in 4 days", "tomorrow", "today". */
+export const whenWords = (days) => (days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`);
 
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0].toLowerCase();
 
@@ -50,9 +50,9 @@ export function countdowns({ today, trips = [], birthdays = null, within = 60, m
   if (!/^\d{4}-\d{2}-\d{2}$/.test(today || '')) return [];
   const y = +today.slice(0, 4);
   const all = [];
-  for (const yr of [y, y + 1]) for (const h of holidays(yr)) all.push({ ...h, kind: 0 });
+  for (const yr of [y, y + 1]) for (const h of holidays(yr)) if (h.key !== 'xmaseve') all.push({ ...h, kind: 0 }); // christmas is the one counted down
   for (const t of Array.isArray(trips) ? trips : []) {
-    if (t && t.city && /^\d{4}-\d{2}-\d{2}$/.test(t.departDate || '')) all.push({ key: `trip:${t.departDate}:${String(t.city).toLowerCase()}`, label: `trip to ${String(t.city).toLowerCase()}`, date: t.departDate, kind: 1 });
+    if (t && t.city && t.departKnown !== false && /^\d{4}-\d{2}-\d{2}$/.test(t.departDate || '')) all.push({ key: `trip:${t.departDate}:${String(t.city).toLowerCase()}`, label: `trip to ${String(t.city).toLowerCase()}`, date: t.departDate, kind: 1 });
   }
   if (birthdays && birthdays.ok && Array.isArray(birthdays.upcoming)) {
     for (const p of birthdays.upcoming) {
@@ -65,5 +65,5 @@ export function countdowns({ today, trips = [], birthdays = null, within = 60, m
     .sort((a, b) => a.days - b.days || a.kind - b.kind || a.label.localeCompare(b.label))
     .filter((x) => { const k = `${x.date}|${x.label}`; if (seen.has(k)) return false; seen.add(k); return true; })
     .slice(0, max)
-    .map(({ key, label, date, days }) => ({ key, label, date, days, text: `${label} · ${whenWords(days)}` }));
+    .map(({ key, label, date, days }) => ({ key, label, date, days, text: `${label} ${whenWords(days)}` }));
 }

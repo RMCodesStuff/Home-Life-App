@@ -84,7 +84,6 @@ export const TRANSLATIONS = [
   { code: 'BSB', id: 3034, label: 'BSB' },
 ];
 export const DEFAULT_TRANSLATION = 'NIV';
-export const OPENERS = ['app', 'gateway'];
 
 const USFM = {
   Genesis: 'GEN', Exodus: 'EXO', Leviticus: 'LEV', Numbers: 'NUM', Deuteronomy: 'DEU', Joshua: 'JOS', Judges: 'JDG', Ruth: 'RUT',

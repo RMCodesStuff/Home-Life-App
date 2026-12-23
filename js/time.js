@@ -57,12 +57,6 @@ export const dowShort = (date) => DOW[dowIndex(date)].slice(0, 3);
 export const monthShort = (date) => MON[parseInt(date.slice(5, 7), 10) - 1];
 export const dayNum = (date) => parseInt(date.slice(8, 10), 10);
 
-/** "7a" / "12p" for chart labels. */
-export function fmtHourShort(h) {
-  const hh = ((h % 24) + 24) % 24;
-  const x = hh % 12 === 0 ? 12 : hh % 12;
-  return `${x}${hh < 12 ? 'a' : 'p'}`;
-}
 /** "9am", "4:35pm", "noon", "midnight" from an hour number or a local/time string. */
 export function fmtClock(input, { noonWord = true } = {}) {
   let h;

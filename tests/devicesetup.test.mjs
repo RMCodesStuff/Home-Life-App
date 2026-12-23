@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   toBase64Url, fromBase64Url, extractKeyFromUrl, isValidKey, pickPortable, buildPayload, encodePayload, decodePayload,
-  buildSetupLink, parseSetupHash, applySetup, summarizeSetup, MAX_ENCODED,
+  buildSetupLink, parseSetupHash, applySetup, summarizeSetup, sanitizePortable, MAX_ENCODED,
 } from '../js/devicesetup.js';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../js/store.js';
 
@@ -181,7 +181,7 @@ test('hostile settings are sanitized: bad types dropped, keys validated, script 
   assert.deepEqual(s.calendar, { url: '', secret: '' });
   assert.deepEqual(s.show, { oura: false });
   assert.deepEqual(s.chores, []);
-  assert.deepEqual(s.trip, { manual: null, checklist: null });
+  assert.deepEqual(s.trip, { manual: null, checklist: null, ignore: [] });
   assert.equal(s.ai, undefined);
   assert.equal(applySetup(normalizeSettings({}), s).units, 'imperial');
 });
@@ -202,4 +202,26 @@ test('summarizeSetup says what will be applied', () => {
   assert.ok(!lines.includes(KEY), 'the key is never shown');
   const empty = summarizeSetup(normalizeSettings({})).join('\n');
   assert.match(empty, /home: not set/); assert.match(empty, /google: not connected/); assert.match(empty, /trip: none/); assert.match(empty, /chores: 0/);
+});
+
+test('hidden trips travel with the link: valid, current ones only, at most 20', () => {
+  const now = Date.UTC(2026, 11, 10, 18);
+  const keep = { id: 'portland|2026-12-12', city: 'Portland', until: '2026-12-15' };
+  const s = sanitizePortable({ trip: { ignore: [
+    keep, { ...keep, until: '2026-12-09' }, { ...keep, until: 'soon' }, { id: '', city: '', until: '2026-12-20' }, 'x', null,
+    { id: 'i'.repeat(200), city: 'c'.repeat(200), until: '2026-12-10', extra: 1 },
+  ] } }, { now });
+  assert.deepEqual(s.trip.ignore, [keep, { id: 'i'.repeat(80), city: 'c'.repeat(80), until: '2026-12-10' }]);
+  const many = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, city: 'x', until: '2099-01-01' }));
+  assert.equal(sanitizePortable({ trip: { ignore: many } }).trip.ignore.length, 20);
+});
+
+test('hidden trips round trip through settings and a setup link; old links have none', () => {
+  const ignore = [{ id: 'portland|2099-01-02', city: 'Portland', until: '2099-01-05' }];
+  const s = normalizeSettings({ trip: { ignore } });
+  assert.deepEqual(pickPortable(s).trip.ignore, ignore);
+  assert.deepEqual(applySetup(normalizeSettings({}), decodePayload(encodePayload(s)).settings).trip.ignore, ignore);
+  const old = decodePayload(toBase64Url(JSON.stringify({ v: 1, app: 'home-life', settings: { trip: { manual: null, checklist: ['x'] } } })));
+  assert.deepEqual(applySetup(s, old.settings).trip, { manual: null, checklist: ['x'], ignore: [] });
+  assert.deepEqual(normalizeSettings({ trip: { ignore: 'x' } }).trip.ignore, []);
 });

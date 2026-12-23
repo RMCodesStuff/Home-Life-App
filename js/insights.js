@@ -3,7 +3,8 @@
 //   { now: 'YYYY-MM-DDTHH:mm' (wall clock at the primary location), units, model (primary), homeModel,
 //     tripModels: {tripId: model}, travel: {trips, dayInfo}|null, events: localized events }
 // Temperatures are shown in the user's units; thresholds are evaluated in °F / mph internally.
-import { addDays, datePart, hourOf, hourKey, addHours, dowShort, fmtClock, fmtHourPlain, meridiem, fmtDuration, fmtMinutes, diffMinutes, hashStr } from './time.js';
+import { holidays } from './countdowns.js';
+import { addDays, datePart, hourOf, hourKey, addHours, dowShort, fmtClock, fmtHourPlain, meridiem, fmtDuration, fmtMinutes, hashStr, minutesOfDay } from './time.js';
 import { dayByDate, hoursBetween, nightLow, hourAt } from './weather.js';
 import { EMPTY_TRAVEL } from './travel.js';
 import { shortTitle } from './calendar.js';
@@ -417,94 +418,32 @@ export function bestWindow(ctx) {
 }
 
 // ---------- week notes ----------
-function meanCloud(model, from, to) {
-  const v = numsOf(hoursBetween(model, from, to), 'cloud');
-  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
-}
-
+/** One short note for a day of the week page, or '' when nothing about it is out of the ordinary. */
 export function dayNote(ctx, date) {
-  const today = datePart(ctx.now);
-  const info = infoFor(ctx, date);
-  const home = ctx.homeModel || ctx.model;
-  const homeDay = dayByDate(home, date);
-  const homeSky = homeDay ? skyWord(homeDay.code ?? 0, 1).head : '';
-  const tripDay = (t, d) => { const m = tripModelFor(ctx, t, d); return m ? dayByDate(m, d) : null; };
-  const there = (d) => (d && d.high != null ? `${r(d.high)} & ${skyWord(d.code ?? 0, 1).head} there` : '');
-  // 1. travel
-  if (info.trip) {
-    const city = lc(info.trip.city);
-    if (info.flag === 'depart') {
-      const t = there(tripDay(info.trip, addDays(date, 1)) || tripDay(info.trip, date));
-      return `you head to ${city}.${t ? ` ${t}.` : ''}`;
-    }
-    if (info.flag === 'daytrip') {
-      const t = there(tripDay(info.trip, date));
-      return `day trip to ${city}.${t ? ` ${t}.` : ''}`;
-    }
-    if (info.flag === 'away') return `in ${city}.${homeDay && homeDay.high != null ? ` home is ${r(homeDay.high)} & ${homeSky}.` : ''}`;
-    if (info.flag === 'return') return `heading home${homeDay && homeDay.high != null ? `, ${r(homeDay.high)} & ${homeSky} there` : ''}.`;
-  }
+  const holiday = holidays(+date.slice(0, 4)).find((h) => h.date === date);
+  if (holiday) return holiday.label;
   const m = modelForDate(ctx, date);
   const d = dayByDate(m, date);
   if (!d) return '';
+  // rain timing
   const next = addDays(date, 1);
-  const dayHrs = hoursBetween(m, `${date}T06:00`, `${date}T18:00`);
-  const nightHrs = hoursBetween(m, `${date}T18:00`, `${next}T06:00`);
-  const dow = dowShort(date);
-  const word = skyWord(d.code ?? 61, 1).cat === 'snow' ? ' snow' : '';
-  // 2. rain
-  const dayMax = maxOf(numsOf(dayHrs, 'precipProb')) ?? 0;
-  const nightMax = maxOf(numsOf(nightHrs, 'precipProb')) ?? 0;
-  if (dayMax >= 20 || nightMax >= 20 || (d.precipProbMax ?? 0) >= 20) {
-    const night = nightMax >= 20 ? `*${nightMax}%${word} ${dow} night*` : '';
-    if (dayMax >= 20) {
-      const first = dayHrs.find((h) => (h.precipProb ?? 0) >= 20);
-      const fh = hr(first.time);
-      const lastWet = [...dayHrs].reverse().find((h) => (h.precipProb ?? 0) >= 20);
-      const when = fh <= 7 && hr(lastWet.time) >= 15 ? 'on and off' : fh < 10 ? 'in the morning' : `after ${fmtClock(fh)}`;
-      return `${dayMax}%${word} ${when}${night ? `, ${night}` : ''}.`;
-    }
-    if (night) return `dry day, ${night}.`;
+  const wet = (h) => (h.precipProb ?? 0) >= 20;
+  const day = hoursBetween(m, `${date}T06:00`, `${date}T18:00`).filter(wet);
+  const word = skyWord(d.code ?? 61, 1).cat === 'snow' ? 'snow' : 'rain';
+  if (day.length) {
+    const first = hr(day[0].time);
+    if (first <= 7 && hr(day[day.length - 1].time) >= 15) return `${word} on and off`;
+    return first < 10 ? `${word} in the morning` : `${word} after ${fmtClock(first)}`;
   }
-  // 3. big change vs the previous day's high
-  const pm = modelForDate(ctx, addDays(date, -1));
-  const pd = dayByDate(pm, addDays(date, -1));
-  if (pd && pd.high != null && d.high != null) {
-    const diff = toF(d.high, ctx.units) - toF(pd.high, ctx.units);
-    if (diff <= -8) return `big drop, high near ${r(d.high)}.`;
-    if (diff >= 8) return `warming up, ${r(dF(diff, ctx.units))}° above ${date === today ? 'yesterday' : dowShort(addDays(date, -1))}.`;
+  if (hoursBetween(m, `${date}T18:00`, `${next}T06:00`).some(wet)) return `${word} at night`;
+  // big change against the day before
+  const prev = dayByDate(modelForDate(ctx, addDays(date, -1)), addDays(date, -1));
+  if (prev && prev.high != null && d.high != null) {
+    const diff = toF(d.high, ctx.units) - toF(prev.high, ctx.units);
+    if (diff <= -8) return 'much colder';
+    if (diff >= 8) return 'much warmer';
   }
-  // 4. wind
-  const gustMph = toMph(d.gustMax ?? 0, ctx.units);
-  const windMph = toMph(d.windMax ?? 0, ctx.units);
-  if (gustMph >= 25) return `gusty, to ${r(d.gustMax)} ${speedUnit(ctx.units)}.`;
-  if (windMph >= 15) return `breezy, ${dirWord(d.windDir)} ${r(d.windMax)} ${speedUnit(ctx.units)}.`;
-  // 5. night sky change
-  const dc = meanCloud(m, `${date}T08:00`, `${date}T18:00`);
-  const nc = meanCloud(m, `${date}T20:00`, `${next}T06:00`);
-  if (dc != null && nc != null) {
-    if (nc - dc >= 35) return `clouds thicken ${dow} night.`;
-    if (dc - nc >= 35) return `clears out ${dow} night.`;
-  }
-  // 6. default
-  const dayWind = numsOf(hoursBetween(m, `${date}T08:00`, `${date}T18:00`), 'wind');
-  const meanWind = dayWind.length ? dayWind.reduce((a, b) => a + b, 0) / dayWind.length : null;
-  if (meanWind != null && toMph(meanWind, ctx.units) >= 6) return `${dirWord(d.windDir)} wind about ${r(meanWind)} ${speedUnit(ctx.units)}.`;
-  const sky = skyWord(d.code ?? 0, 1).head;
-  return `${sky} and ${tempWord(toF(d.high ?? 60, ctx.units))}.`;
-}
-
-// ---------- events ----------
-export function eventNote(ctx, ev) {
-  if (!ev || ev.allDay) return '';
-  const m = modelForDate(ctx, ev.date);
-  const h = hourAt(m, ev.ls);
-  if (!h || h.temp == null) return '';
-  const sky = skyWord(h.code ?? 0, h.isDay ?? 1).head;
-  let s = `${r(h.temp)}° & ${sky}`;
-  if ((h.precipProb ?? 0) >= 30) s += `, ${h.precipProb}% rain`;
-  const w = wearFor(toF(h.feels ?? h.temp, ctx.units));
-  return `${s} · ${w[2]}`;
+  return toMph(d.gustMax ?? 0, ctx.units) >= 25 ? `gusts to ${r(d.gustMax)} ${speedUnit(ctx.units)}` : '';
 }
 
 // ---------- leave-by, inbox, packages, last night ----------
@@ -525,21 +464,7 @@ export function leaveNote(event, hours) {
   return s;
 }
 
-/** Hero chip: the next timed event with a drive, when it starts within 4 hours. */
-export function leaveChip(ctx) {
-  const ev = (ctx.events || []).filter((e) => !e.allDay && e.travel && e.travel.leaveBy && e.ls >= ctx.now).sort((a, b) => a.ls.localeCompare(b.ls))[0];
-  if (!ev || diffMinutes(ctx.now, ev.ls) > 240) return '';
-  const when = ev.travel.leaveBy > ctx.now ? leaveClock(ev.travel.leaveBy, ev.ls) : 'now';
-  return `leave ${when} for ${shortTitle(ev.title)}, ${ev.travel.minutes} min`;
-}
-
 const clip = (s, n) => (s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`);
-/** Hero chip: "2 waiting on you · little shop asks you to confirm" (60 characters at most). */
-export function inboxChip(inbox) {
-  if (!inbox || !inbox.ok || !inbox.waiting || !inbox.waiting.length) return '';
-  const first = inbox.waiting[0];
-  return clip(`${inbox.waiting.length} waiting on you · ${lc(first.from)} ${lc(first.reason)}`, 60);
-}
 
 /** "northwind package out for delivery", paired with the day's weather when it is on its way today. */
 export function packageNote(pkg, ctx) {
@@ -607,15 +532,13 @@ export function finePrint(ctx) {
   const u = speedUnit(ctx.units);
   const nowH = hourKey(ctx.now);
   const out = [];
-  // sunrise
-  out.push({ key: 'sunrise', label: 'sunrise', value: d.sunrise ? fmtClock(d.sunrise) : '—', note: d.sunset ? `sunset ${fmtClock(d.sunset)}` : '' });
-  // daylight
-  let dnote = '';
-  if (d.daylight != null && dt && dt.daylight != null) {
-    const mins = Math.round((dt.daylight - d.daylight) / 60);
-    dnote = mins === 0 ? 'about the same tomorrow' : `${Math.abs(mins)} min ${mins < 0 ? 'shorter' : 'longer'} tomorrow`;
+  out.push({ key: 'sunrise', label: 'sunrise', value: d.sunrise ? fmtClock(d.sunrise) : '—', note: d.daylight != null ? `${fmtDuration(d.daylight)} of daylight` : '' });
+  let snote = '';
+  if (d.sunset && dt && dt.sunset) {
+    const mins = minutesOfDay(dt.sunset) - minutesOfDay(d.sunset);
+    snote = mins === 0 ? 'the same tomorrow' : `${Math.abs(mins)} min ${mins < 0 ? 'earlier' : 'later'} tomorrow`;
   }
-  out.push({ key: 'daylight', label: 'daylight', value: d.daylight != null ? fmtDuration(d.daylight) : '—', note: dnote });
+  out.push({ key: 'sunset', label: 'sunset', value: d.sunset ? fmtClock(d.sunset) : '—', note: snote });
   // wind
   const wh = hoursBetween(m, `${today}T07:00`, `${today}T19:00`);
   const wv = numsOf(wh, 'wind');
@@ -640,9 +563,8 @@ export function finePrint(ctx) {
     else if (hi && hi.humidity - c.humidity >= 8) hnote = `climbs to ${r(hi.humidity)}% ${hr(hi.time) >= 18 || hr(hi.time) < 6 ? 'overnight' : `by ${fmtClock(hr(hi.time))}`}`;
     else hnote = `holds near ${r(c.humidity)}%`;
   }
+  if (c.dew != null) hnote = [`dew point ${r(c.dew)}°`, hnote].filter(Boolean).join(', ');
   out.push({ key: 'humidity', label: 'humidity', value: c.humidity != null ? `${r(c.humidity)}%` : '—', note: hnote });
-  // dew point
-  out.push({ key: 'dew', label: 'dew point', value: c.dew != null ? `${r(c.dew)}°` : '—', note: c.dew != null ? dewNote(toF(c.dew, ctx.units)) : '' });
   // pressure
   let pnote = '';
   if (c.pressure != null) {
@@ -670,7 +592,6 @@ export function finePrint(ctx) {
 export function writeAll(ctx) {
   const today = datePart(ctx.now);
   const h = headline(ctx);
-  const dates = Array.from({ length: 10 }, (_, i) => addDays(today, i));
   const evs = (ctx.events || []).filter((e) => !e.allDay && (e.date === today || e.date === addDays(today, 1)));
   return {
     condition: condition(ctx),
@@ -680,13 +601,9 @@ export function writeAll(ctx) {
     umbrella: umbrella(ctx),
     wear: wear(ctx),
     best_window: bestWindow(ctx),
-    leave_chip: leaveChip(ctx),
-    inbox_chip: inboxChip(ctx.inbox),
     body_note: bodyNote(ctx.oura, ctx.model, ctx.events),
     package_notes: ((ctx.inbox && ctx.inbox.ok && ctx.inbox.packages) || []).map((p) => ({ id: p.id, note: packageNote(p, ctx) })),
     leave_notes: evs.filter((e) => e.travel).map((e) => ({ id: e.id, note: leaveNote(e, modelForDate(ctx, e.date).hours) })),
-    day_notes: dates.map((date) => ({ date, note: dayNote(ctx, date) })),
-    event_notes: evs.map((e) => ({ id: e.id, note: eventNote(ctx, e) })),
     fine: finePrint(ctx),
   };
 }

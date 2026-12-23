@@ -11,11 +11,6 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const plain = (t) => fmtClock(t).replace(/(am|pm)$/, '');
 const sameHalf = (a, b) => (+a.slice(0, 2) < 12) === (+b.slice(0, 2) < 12);
 
-export const DEFAULT_PHOENIX = {
-  power: { enabled: false, windows: [{ days: [1, 2, 3, 4, 5], start: '16:00', end: '19:00' }], months: [5, 6, 7, 8, 9, 10], mode: 'months', hotAt: 90 },
-  watering: { enabled: false, days: [] },
-};
-
 // ---------------------------------------------------------------- power peak
 /** "4–7pm", "11am–2pm" */
 export function windowText(w) {
@@ -163,41 +158,46 @@ export function daysUntilDue(chore, today) {
   return Math.max(1, chore.rule.n || 1) - diffDays(today, since);
 }
 
+const andList = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]);
 /**
- * Chore chips. Evening (the night before a pickup): "trash out tonight" (+ ", gusts to 28, weigh the lid" when overnight gusts
- * reach 25 mph). Morning: "ac filter due today" / "ac filter overdue, 3 days". `tonightModel` covers tonight's hours.
+ * The chore rows for one day. Bins show all day before pickup and until 9am on the day; "every n days" tasks while due.
+ * `done` holds the ticks ({key: {date, label, text}}): a ticked row stays, ticked, for the rest of the day it was ticked. Pure.
+ * opts: {chores, today, date (the day on screen), hour, tonightModel, units, done} -> [{key, label, text, done, ids}]
  */
-export function choreChips({ chores, today, evening, morning = true, tonightModel = null, units = 'imperial' }) {
+export function choreRows({ chores, today, date = today, hour = 0, tonightModel = null, units = 'imperial', done = {} }) {
   const out = [];
   const list = Array.isArray(chores) ? chores.filter((c) => c && c.name) : [];
-  if (evening) {
-    const tomorrow = addDays(today, 1);
-    let gust = null;
-    if (tonightModel) {
-      const g = hoursBetween(tonightModel, `${today}T18:00`, `${tomorrow}T07:00`).map((h) => h.gust).filter((v) => v != null);
-      gust = g.length ? Math.max(...g) : null;
+  const ahead = date !== today;
+  const add = (key, label, text, ids) => {
+    const tick = done[key];
+    if (tick && tick.date !== today) return; // ticked on an earlier day: dealt with
+    out.push({ key, label, text, done: !!tick, ids });
+  };
+  const bins = (pickup, when) => {
+    const due = list.filter((c) => c.kind !== 'task' && isPickup(c, pickup));
+    if (!due.length) return;
+    const names = due.map((c) => c.name);
+    let text = when === 'out' ? (due.length > 1 ? `${andList(names)} go out tonight` : 'goes out tonight') : (due.length > 1 ? `${andList(names)}, pickup is today` : 'pickup is today');
+    if (when === 'out' && tonightModel) {
+      const g = hoursBetween(tonightModel, `${today}T18:00`, `${addDays(today, 1)}T07:00`).map((h) => h.gust).filter((v) => v != null);
+      const gust = g.length ? Math.max(...g) : null;
+      if (gust != null && toMph(gust, units) >= 25) text += `, gusts to ${r(gust)}, weigh the ${due.length > 1 ? 'lids' : 'lid'}`;
     }
-    const due = list.filter((c) => isPickup(c, tomorrow));
-    const bins = due.filter((c) => c.kind !== 'task');
-    if (bins.length) {
-      const names = bins.map((c) => c.name);
-      let text = `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]} out tonight`;
-      if (gust != null && toMph(gust, units) >= 25) text += `, gusts to ${r(gust)}, weigh the ${bins.length > 1 ? 'lids' : 'lid'}`;
-      out.push({ key: 'chore:bins', label: 'bins', text });
-    }
-    for (const c of due.filter((x) => x.kind === 'task')) out.push({ key: `chore:${c.id || c.name}`, label: 'tomorrow', text: `${c.name} tomorrow` });
-  }
-  if (morning) {
-    for (const c of list) {
-      const due = daysUntilDue(c, today);
-      if (due == null || due > 0) continue;
-      out.push({ key: `chore:${c.id || c.name}`, label: 'chore', text: due === 0 ? `${c.name} due today` : `${c.name} overdue, ${-due} day${due === -1 ? '' : 's'}` });
-    }
+    add(`bins:${pickup}`, due.length > 1 ? 'bins' : names[0].toLowerCase(), text, due.map((c) => c.id || c.name));
+  };
+  if (!ahead && hour < 9) bins(today, 'today');
+  bins(addDays(today, 1), 'out');
+  for (const c of list) {
+    const id = c.id || c.name;
+    const due = daysUntilDue(c, date);
+    if (due != null) {
+      if (due <= 0) add(`task:${id}`, c.name.toLowerCase(), due === 0 ? 'due today' : `${-due} day${due === -1 ? '' : 's'} overdue`, [id]);
+      else if (done[`task:${id}`]) add(`task:${id}`, done[`task:${id}`].label, done[`task:${id}`].text, [id]);
+    } else if (c.kind === 'task' && isPickup(c, date)) add(`task:${id}:${date}`, c.name.toLowerCase(), 'due today', [id]);
   }
   return out;
 }
 
-// ---------------------------------------------------------------- kid-friendly tips
 /** Your day lines for hot or high-UV days. */
 export function kidTips(model, date, units = 'imperial') {
   const d = model && dayByDate(model, date);
