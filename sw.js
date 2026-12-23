@@ -1,22 +1,23 @@
 /* Home Life service worker. Same-origin: stale-while-revalidate. Fonts, the
    Anthropic SDK and the QR library: cache-first. Everything else goes straight to the network, and the
    Firebase SDK (www.gstatic.com), OpenStreetMap and RainViewer are never intercepted. */
-const VERSION = 'home-life-v11';
+const VERSION = 'home-life-v12';
 const CORE = VERSION + '-core';
 const RUNTIME = VERSION + '-runtime';
 
 const PRECACHE = [
-  './', './index.html', './styles.css', './app.js',
+  './', './index.html', './styles.css', './settings.css', './app.js',
   './js/store.js', './js/time.js', './js/weather.js', './js/geo.js',
   './js/calendar.js', './js/travel.js', './js/insights.js', './js/ai.js',
   './js/icons.js', './js/render.js', './js/settings.js',
   './js/parks.js', './js/tripprep.js', './js/evening.js', './js/compose.js',
   './js/briefing.js', './js/calendars.js', './js/phoenix.js', './js/meals.js', './js/workout.js', './js/speech.js',
   './js/connections.js', './js/fb.js', './js/settings2.js', './js/devicesetup.js', './js/setupui.js',
-  './js/plan.js', './js/planui.js', './js/uistate.js', './js/jumpbar.js',
+  './js/plan.js', './js/planui.js', './js/uistate.js', './js/route.js', './js/airports.js', './js/plansettings.js',
+  './js/settings-base.js', './js/settings-google.js', './js/settings-you.js', './js/settings-connections.js',
   './js/verse.js', './js/verses.js', './js/versecard.js', './js/countdowns.js', './js/setupcheck.js',
-  './icons/shortcut-today.png', './icons/shortcut-plan.png', './icons/shortcut-day.png', './icons/shortcut-settings.png',
-  './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
+  './icons/shortcut-today.png', './icons/shortcut-day.png', './icons/shortcut-settings.png',
+  './manifest.webmanifest', './data/airports.json', './icons/icon-192.png', './icons/icon-512.png',
   './icons/favicon.svg', './calendar-bridge/Code.gs', './calendar-bridge/appsscript.json'
 ];
 

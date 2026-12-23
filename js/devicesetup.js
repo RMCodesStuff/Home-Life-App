@@ -2,6 +2,7 @@
 // as base64url(JSON) in the URL fragment, so it never reaches a server. The UI is in setupui.js.
 import { DEFAULT_SETTINGS, normalizeSettings } from './store.js';
 import { normalizeVerseSettings } from './verse.js';
+import { localNow, datePart } from './time.js';
 
 export const SETUP_VERSION = 1;
 export const SETUP_APP = 'home-life';
@@ -59,6 +60,13 @@ function cleanTripManual(m) {
   if (!isObj(m) || num(m.lat) == null || num(m.lon) == null || !date(m.departDate) || !date(m.returnDate) || !str(m.city, 80)) return null;
   return { city: str(m.city, 80), region: str(m.region, 80), countryCode: str(m.countryCode, 3), lat: m.lat, lon: m.lon, departDate: m.departDate, returnDate: m.returnDate };
 }
+/** Hidden trips that still matter somewhere on earth (the date furthest behind is UTC-12's). */
+function cleanTripIgnore(list, now) {
+  const oldest = datePart(localNow(-12 * 3600, now));
+  return (Array.isArray(list) ? list : [])
+    .filter((x) => isObj(x) && date(x.until) && x.until >= oldest && (str(x.id, 80) || str(x.city, 80)))
+    .slice(-20).map((x) => ({ id: str(x.id, 80), city: str(x.city, 80), until: x.until }));
+}
 function cleanChore(c) {
   if (!isObj(c) || !str(c.id, 40) || !str(c.name, 30) || !isObj(c.rule)) return null;
   const r = c.rule;
@@ -99,7 +107,7 @@ function cleanCalendars(c) {
 }
 
 /** Whitelists and type-checks an incoming `settings` object (anything unknown or malformed is dropped). Never contains `ai.key`. */
-export function sanitizePortable(src) {
+export function sanitizePortable(src, { now = Date.now() } = {}) {
   const s = isObj(src) ? src : {};
   const out = {};
   if ('home' in s) out.home = cleanHome(s.home);
@@ -118,7 +126,7 @@ export function sanitizePortable(src) {
   if (isObj(s.evening)) out.evening = { enabled: s.evening.enabled !== false, start: hhmm(s.evening.start, '18:00') };
   if (isObj(s.trip)) {
     const cl = Array.isArray(s.trip.checklist) ? s.trip.checklist.filter((x) => typeof x === 'string').map((x) => x.slice(0, 80)).slice(0, 20) : [];
-    out.trip = { manual: cleanTripManual(s.trip.manual), checklist: cl.length ? cl : null };
+    out.trip = { manual: cleanTripManual(s.trip.manual), checklist: cl.length ? cl : null, ignore: cleanTripIgnore(s.trip.ignore, now) };
   }
   if (isObj(s.phoenix)) out.phoenix = cleanPhoenix(s.phoenix);
   if (Array.isArray(s.chores)) out.chores = s.chores.slice(0, 40).map(cleanChore).filter(Boolean);

@@ -158,22 +158,11 @@ export function bestWindow({ events, hours, date, now = '', need, pref = 'any', 
 
 /** "6:15" for mornings ("6am" on the hour), "5:30pm" otherwise. */
 export const trainClock = (t) => { const c = fmtClock(t); return +t.slice(11, 13) < 12 && t.slice(14, 16) !== '00' ? c.replace(/am$/, '') : c; };
-/** Hero chip: "train 6:15 · full b, 24 min" ('' unless there's a proposal with a window). */
-export function trainChip(p) {
-  if (!p || p.state !== 'propose' || !p.window) return '';
-  const what = `${VNAME[p.version] || p.version}${p.day ? ` ${p.day.toLowerCase()}` : ''}`;
-  return `${trainClock(p.window.start)} · ${what}${p.min ? `, ${p.min} min` : ''}`;
-}
 /** "Full · Day B" */
 export const workoutTitle = (p) => (p && p.version ? `${cap(VNAME[p.version] || p.version)}${p.label && p.label.toLowerCase() !== (VNAME[p.version] || '') ? ` · ${p.label}` : ''}` : '');
-/** "romanian deadlift 135 lb · ~24 min · week 3 of 6" */
+/** What the workout row doesn't already say: "romanian deadlift 135 lb · week 3 of 6 · garage 48°" */
 export function workoutDetail(p) {
   if (!p || p.state !== 'propose') return '';
-  return [p.lift ? `${p.lift.name.toLowerCase()}${p.lift.lb ? ` ${p.lift.lb} lb` : ''}` : '', p.min ? `~${p.min} min` : '', p.week ? `week ${p.week.n} of ${p.week.of}` : ''].filter(Boolean).join(' · ');
-}
-/** "best window 6:15–7:45 · garage 48°" */
-export function windowLine(p) {
-  if (!p || !p.window) return '';
-  const w = p.window;
-  return `best window ${trainClock(w.start).replace(/(am|pm)$/, '')}–${fmtClock(w.end).replace(/(am|pm)$/, '')}${w.temp != null ? ` · garage ${Math.round(w.temp)}°` : ''}`;
+  const temp = p.window && p.window.temp != null && !p.why.some((w) => w.startsWith('garage ')) ? `garage ${Math.round(p.window.temp)}°` : ''; // the why line may name it already
+  return [p.lift ? `${p.lift.name.toLowerCase()}${p.lift.lb ? ` ${p.lift.lb} lb` : ''}` : '', p.week ? `week ${p.week.n} of ${p.week.of}` : '', temp].filter(Boolean).join(' · ');
 }

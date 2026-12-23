@@ -38,4 +38,3 @@ export function toggleSpeech(text, { onChange = () => {} } = {}) {
   onChange(true);
   return true;
 }
-export const isSpeaking = () => speaking;

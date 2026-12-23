@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { normalize, hourAt, nightLow, hoursBetween, dayByDate } from '../js/weather.js';
 import * as I from '../js/insights.js';
 import { buildResult } from '../js/travel.js';
-import { localNow, toLocal, addDays, addHours, fmtClock, fmtHourShort, fmtDateLong, fmtDuration, diffDays } from '../js/time.js';
+import { localNow, toLocal, addDays, addHours, fmtClock, fmtDateLong, fmtDuration, diffDays } from '../js/time.js';
 
 const raw = JSON.parse(fs.readFileSync(new URL('./fixtures/forecast.json', import.meta.url), 'utf8'));
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -59,9 +59,6 @@ test('time helpers across a UTC offset', () => {
 });
 
 test('time formatters', () => {
-  assert.equal(fmtHourShort(7), '7a');
-  assert.equal(fmtHourShort(12), '12p');
-  assert.equal(fmtHourShort(0), '12a');
   assert.equal(fmtClock('2026-11-21T09:00'), '9am');
   assert.equal(fmtClock('2026-11-21T16:35'), '4:35pm');
   assert.equal(fmtClock('2026-11-21T12:00'), 'noon');
@@ -250,49 +247,28 @@ function tripSetup() {
   return { trip, tripModel: normalize(r2, { name: 'Santa Barbara' }, 'imperial'), travel: buildResult([trip]) };
 }
 
-test('day notes: rain, big change, wind, travel', () => {
+test('day notes: rain timing, big change, gusts, holidays; nothing for an ordinary day', () => {
   const ctx = ctxAt(NOW);
-  assert.match(I.dayNote(ctx, '2026-11-25'), /^35% after 1pm(, \*\d+% wed night\*)?\.$/);
-  assert.equal(I.dayNote(ctx, '2026-11-26'), 'big drop, high near 49.'); // 58 -> 49
+  assert.equal(I.dayNote(ctx, '2026-11-25'), 'rain after 1pm');
+  assert.equal(I.dayNote(ctx, '2026-11-26'), 'thanksgiving');
   const windy = clone(raw);
   windy.daily.wind_gusts_10m_max[2] = 31;
-  assert.equal(I.dayNote(ctxAt(NOW, {}, mk(windy)), '2026-11-22'), 'gusty, to 31 mph.');
-  const breezy = clone(raw);
-  breezy.daily.wind_speed_10m_max[2] = 15; breezy.daily.wind_gusts_10m_max[2] = 20;
-  assert.equal(I.dayNote(ctxAt(NOW, {}, mk(breezy)), '2026-11-22'), 'breezy, west 15 mph.');
-  assert.match(I.dayNote(ctx, '2026-11-21'), /wind about \d+ mph\.|sunny and /);
-  // travel
-  const { trip, tripModel, travel } = tripSetup();
-  const tctx = { ...ctx, travel, tripModels: { [trip.id]: tripModel } };
-  assert.equal(I.dayNote(tctx, '2026-11-22'), 'you head to santa barbara. 76 & sunny there.'); // depart: tomorrow's forecast there
-  assert.equal(I.dayNote(tctx, '2026-11-24'), 'in santa barbara. home is 65 & partly cloudy.');
-  assert.equal(I.dayNote(tctx, '2026-11-26'), 'heading home, 49 & overcast there.');
-  assert.equal(I.dayNote(tctx, '2026-11-21'), I.dayNote(ctx, '2026-11-21')); // not a travel day
-  // away days use the trip forecast via modelForDate
-  assert.equal(I.modelForDate(tctx, '2026-11-24'), tripModel);
-  assert.equal(I.modelForDate(tctx, '2026-11-22'), tctx.homeModel); // depart day: you wake up at home
+  assert.equal(I.dayNote(ctxAt(NOW, {}, mk(windy)), '2026-11-22'), 'gusts to 31 mph');
+  assert.equal(I.dayNote(ctx, '2026-11-21'), '');
 });
 
-test('event notes use the hour at the event start', () => {
-  const ctx = ctxAt('2026-11-21T07:10', { events: [gym()] });
-  const n = I.eventNote(ctx, gym());
-  assert.match(n, /^\d+° & (sunny|clear|mostly sunny) · (coat|jacket|sweater)$/);
-  const wet = rainyModel(45, 9, 10);
-  assert.match(I.eventNote(ctxAt('2026-11-21T07:10', {}, wet), gym()), /, 45% rain · /);
-  assert.equal(I.eventNote(ctx, { ...gym(), allDay: true }), '');
-});
 
-test('fine print: values and notes', () => {
+test('sun, air and wind: values and notes', () => {
   const fp = I.finePrint(ctxAt(NOW));
   const by = Object.fromEntries(fp.map((x) => [x.key, x]));
-  assert.equal(fp.length, 8);
+  assert.equal(fp.length, 7);
   assert.equal(by.sunrise.value, '6:58am');
-  assert.match(by.sunrise.note, /^sunset \d+:\d+pm$/);
-  assert.match(by.daylight.value, /^\d+h \d+m$/);
-  assert.match(by.daylight.note, /min (shorter|longer) tomorrow|about the same/);
+  assert.match(by.sunrise.note, /^\d+h \d+m of daylight$/);
+  assert.match(by.sunset.value, /^\d+:\d+pm$/);
+  assert.match(by.sunset.note, /min (earlier|later) tomorrow|the same tomorrow/);
   assert.match(by.wind.value, /^W \d+ mph$/);
   assert.match(by.pressure.value, /^\d\d\.\d\d in$/);
-  assert.equal(by.dew.note, 'comfortable'); // 46° dew point
+  assert.match(by.humidity.note, /^dew point 46°/);
   assert.equal(by.aqi.value, '43');
   assert.equal(by.aqi.note, 'good, clean air');
   const noAq = { ...ctxAt(NOW), model: { ...ctxAt(NOW).model, aqi: null } };
@@ -301,15 +277,12 @@ test('fine print: values and notes', () => {
   assert.match(I.finePrint({ ...ctxAt(NOW, {}, metric), units: 'metric' }).find((x) => x.key === 'pressure').value, /^\d+ hPa$/);
 });
 
-test('writeAll returns every field, lowercase prose, notes for 10 days', () => {
+test('writeAll returns every field, lowercase prose', () => {
   const w = I.writeAll(ctxAt('2026-11-21T07:10', { events: [gym()] }));
   for (const k of ['condition', 'headline_lead', 'headline_accent', 'narrative', 'umbrella', 'wear', 'best_window']) {
     assert.equal(typeof w[k], 'string'); assert.ok(w[k].length > 0, k);
     assert.equal(w[k], w[k].toLowerCase(), k);
   }
-  assert.equal(w.day_notes.length, 10);
-  w.day_notes.forEach((d) => assert.ok(d.note.length > 0 && d.note.length <= 90, d.note));
-  assert.deepEqual(w.event_notes.map((e) => e.id), ['g1']);
   assert.ok(!/°/.test(w.narrative), 'no degree sign in prose');
 });
 

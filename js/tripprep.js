@@ -27,11 +27,6 @@ export function bridgeTrip(travel, today) {
   return t ? { id: t.id, lat: t.lat, lon: t.lon, date: t.departDate } : null;
 }
 
-/** "seattle · mar 7–11" */
-export function tripSub(trip, fmtRange) {
-  return `${trip.city.toLowerCase()} · ${fmtRange(trip.departDate, trip.returnDate)}`;
-}
-
 const toF = (v, units) => (v == null ? null : units === 'metric' ? (v * 9) / 5 + 32 : v);
 
 /**
@@ -127,9 +122,12 @@ export function findConflicts({ events, travel, home, coordsFor, today, now = ''
     const city = t.city.toLowerCase();
     const drive = tripDrive && tripDrive.ok && driveTripId === t.id ? { min: tripDrive.minutes, est: false } : { min: Math.max(15, Math.round(haversineMiles(home, t) / 15) * 15), est: true };
     const driveText = `${drive.est ? 'about ' : ''}${fmtMinutes(drive.min)} drive`;
+    // a placeholder date says nothing about when you leave or check out
+    if (info.flag === 'depart' && t.departKnown === false) continue;
+    const flag = info.flag === 'return' && t.open ? 'away' : info.flag;
     let why = '';
-    if (info.flag === 'away') why = `you're in ${city} that day`;
-    else if (info.flag === 'return') {
+    if (flag === 'away') why = `you're in ${city} that day`;
+    else if (flag === 'return') {
       const tOff = tripOffset(t);
       const checkoutHome = addMinutes(`${ev.date}T${CHECKOUT}`, tOff == null ? 0 : (homeOffset - tOff) / 60);
       if (at < addMinutes(checkoutHome, drive.min)) why = `you check out in ${city} that morning (${driveText})`;

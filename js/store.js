@@ -31,13 +31,14 @@ export const DEFAULT_SETTINGS = {
   // app-side switches for the extras
   show: {
     inbox: true, leaveBy: true, oura: true, tripPrep: true, parks: true,
-    rundown: true, birthdays: true, speak: true, dinner: true, workout: true, kidTips: true, radar: true, dust: true, countdowns: true, setup: true,
+    rundown: true, birthdays: true, speak: true, dinner: true, workout: true, kidTips: true, radar: true, dust: true, countdowns: true,
   },
   calendars: {}, // per calendar name: {label?, color?, show?} (see calendars.js)
   evening: { enabled: true, start: '18:00' }, // after `start`, the hero shows tomorrow's edition
   // manual: a trip typed in settings ({city, region, lat, lon, departDate, returnDate}); works without the Google bridge.
   // checklist: the "before you go" list in trip prep (empty = the defaults in tripprep.js).
-  trip: { manual: null, checklist: null },
+  // ignore: detected trips the user hid, [{id, city, until}].
+  trip: { manual: null, checklist: null, ignore: [] },
   // phoenix home pack (both off by default): power peak windows, watering days
   phoenix: {
     power: { enabled: false, windows: [{ days: [1, 2, 3, 4, 5], start: '16:00', end: '19:00' }], months: [5, 6, 7, 8, 9, 10], mode: 'months', hotAt: 90 },
@@ -60,6 +61,7 @@ export function makeSecret() {
 
 /** Fills a saved (or imported) settings object out to the full shape; unknown keys are kept, missing ones get defaults. */
 export function normalizeSettings(saved = {}) {
+  const trip = { ...DEFAULT_SETTINGS.trip, ...(saved.trip || {}) };
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
@@ -67,7 +69,7 @@ export function normalizeSettings(saved = {}) {
     show: { ...DEFAULT_SETTINGS.show, ...(saved.show || {}) },
     ai: { ...DEFAULT_SETTINGS.ai, ...(saved.ai || {}) },
     evening: { ...DEFAULT_SETTINGS.evening, ...(saved.evening || {}) },
-    trip: { ...DEFAULT_SETTINGS.trip, ...(saved.trip || {}) },
+    trip: { ...trip, ignore: Array.isArray(trip.ignore) ? trip.ignore : [] },
     calendars: saved.calendars && typeof saved.calendars === 'object' ? saved.calendars : {},
     phoenix: {
       power: { ...DEFAULT_SETTINGS.phoenix.power, ...((saved.phoenix && saved.phoenix.power) || {}) },

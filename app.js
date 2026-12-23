@@ -1,10 +1,10 @@
 // Home Life — entry module: boot, state, refresh loop, wiring.
 import { loadSettings, saveSettings, cloneSettings, getJSON, setJSON, remove, KEYS, wxKey, aqKey, alKey, pruneCaches } from './js/store.js';
-import { localNow, datePart, diffDays, addDays, dowShort } from './js/time.js';
+import { localNow, datePart, diffDays, addDays, dowShort, fmtClock } from './js/time.js';
 import { fetchRawForecast, fetchAirQuality, fetchAlerts, normalize } from './js/weather.js';
 import { makeGeocoder, cachedGeocode } from './js/geo.js';
-import { fetchCalendar, localizeEvents, describeCalendarError } from './js/calendar.js';
-import { detectTrips, travelLine, tripsToForecast, placeKey, withManualTrip } from './js/travel.js';
+import { fetchCalendar, localizeEvents, yourDay, describeCalendarError } from './js/calendar.js';
+import { detectTrips, tripsToForecast, placeKey, withManualTrip } from './js/travel.js';
 import { bridgeTrip, checksKey, setCheck } from './js/tripprep.js';
 import { eveningOn, tomorrowEdition } from './js/evening.js';
 import { composeTrip, composeHome, fineWithHome } from './js/compose.js';
@@ -13,40 +13,30 @@ import { fbStatus, fbGetDoc, fbGetDocs } from './js/fb.js';
 import { mealPlanPath, recipePath, rackUserPath, RACK_LOCAL_KEY } from './js/connections.js';
 import { recipeIdsFor, slimRecipe, slotKey, MEALS, mealsForDay } from './js/meals.js';
 import { pickSummary } from './js/workout.js';
-import { radarWanted, tileGrid, latestRadar } from './js/phoenix.js';
+import { radarWanted, tileGrid, latestRadar, choreRows } from './js/phoenix.js';
 import { readAloudText, toggleSpeech, canSpeak } from './js/speech.js';
 import { relTime } from './js/time.js';
-import { writeAll, modelForDate, withEasyPace } from './js/insights.js';
+import { writeAll, modelForDate, withEasyPace, umbrella } from './js/insights.js';
 import { buildFacts, fingerprint, writeWithClaude, mergeWritten, friendlyAiError } from './js/ai.js';
-import { renderAll, renderPlanCard, clockAt, syncClamps } from './js/render.js';
+import { renderAll, renderPlanCard, paint, topbarHTML, clockAt, esc } from './js/render.js';
 import { ui, setFineOpen } from './js/uistate.js';
-import { initJumpBar, updateJumpBar, jumpTo } from './js/jumpbar.js';
-import { initSettings, openSettings, refreshStatus, setInstallPrompt, mountCityPicker, rebuildSettings } from './js/settings.js';
+import { initRoute, go, currentRoute, routeHash } from './js/route.js';
+import { icon } from './js/icons.js';
+import { initSettings, showSettings, settingsTitle, refreshStatus, setInstallPrompt, mountCityPicker, rebuildSettings } from './js/settings.js';
 import { offerSetupFromHash } from './js/setupui.js';
 import { verseFor, shareText, spokenVerse, normalizeVerseSettings } from './js/verse.js';
-import { verseCardHTML, installCardHTML, installCardWanted, installDismissed, dismissInstall, clearInstallDismissal } from './js/versecard.js';
+import { verseCardHTML } from './js/versecard.js';
 import { loadPlan, savePlan, clearPlan, loadDone, saveDone, setDone, composePlan } from './js/plan.js';
 import { countdowns } from './js/countdowns.js';
-import { setupIssues, visibleIssues, loadDismissed, dismissIssue, setupCardHTML } from './js/setupcheck.js';
+import { setupIssues } from './js/setupcheck.js';
 import { initPlanUI, initPlanSheet, openPlanSheet, offerPlanFromHash } from './js/planui.js';
 
 const AI_MAX_AGE = 3 * 3600 * 1000;
 const STALE_MS = 10 * 60 * 1000;
 
-const els = {
-  hero: document.getElementById('hero'),
-  hourly: document.getElementById('hourly'),
-  week: document.getElementById('week'),
-  fine: document.getElementById('fine'),
-  rundown: document.getElementById('rundown'),
-  plan: document.getElementById('plan'),
-  dialog: document.getElementById('settings'),
-  toast: document.getElementById('toast'),
-  jump: document.getElementById('jumpbar'),
-  verse: document.getElementById('verse'),
-  setup: document.getElementById('setup'),
-  install: document.getElementById('install'),
-};
+const $ = (id) => document.getElementById(id);
+const els = Object.fromEntries(['top', 'tabs', 'toast', 'evening', 'now', 'plan', 'trip', 'day', 'rundown', 'verse', 'foot', 'soon', 'week', 'fine'].map((id) => [id, $(id)]));
+const pages = { today: $('page-today'), week: $('page-week'), settings: $('page-settings') };
 
 const state = {
   settings: loadSettings(),
@@ -63,7 +53,6 @@ const state = {
   aiError: null,
   aiFailAt: 0,
   loading: false,
-  alertOpen: false,
   lastRefresh: 0,
   showToday: '', // the date on which "show today" was tapped during evening mode (per session)
   meals: null, // {at, dates, plan: {slot: recipeId}, recipes: {id: {name, ingredients}}} (cached, read-only)
@@ -77,16 +66,20 @@ const state = {
   planWaits: [], // today's standby waits from the last full render
   verses: null, // the verse data (js/verses.js, loaded after first paint)
   verseDay: '', // today's date where you are (set by buildView when the screen is ready; '' = not ready)
-  installEvent: null, // Chrome's beforeinstallprompt event
 };
 state.planDone = state.plan ? loadDone(state.plan.id) : {};
 try { state.showToday = sessionStorage.getItem('hl.showToday') || ''; } catch { /* ignore */ }
 
 // ---------- helpers ----------
+const THEME_BAR = { light: '#efe9e3', dark: '#0e0c0b' };
 function applyTheme(theme) {
   const root = document.documentElement;
   if (theme === 'dark' || theme === 'light') root.setAttribute('data-theme', theme);
   else root.removeAttribute('data-theme');
+  // the browser bar follows a theme picked by hand, too
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+    m.content = THEME_BAR[theme] || THEME_BAR[m.dataset.scheme];
+  });
 }
 
 function homeToday() {
@@ -150,11 +143,13 @@ function planView(evening) {
   return composePlan(state.plan, { nowMs: Date.now(), evening, waits: state.planWaits, done: state.planDone });
 }
 
-function buildView({ fade = false } = {}) {
+function buildView() {
   const s = state.settings;
   state.verseDay = '';
   if (!s.home) return { status: 'onboarding', settings: s };
-  if (!state.home) return { status: state.wxError ? 'error' : 'loading', settings: s, plan: planView(false), wxErrorText: state.wxError ? 'check your connection and try again.' : '' };
+  if (!state.home) {
+    return { status: state.wxError ? 'error' : 'loading', settings: s, place: (s.home.name || '').toLowerCase(), loading: state.loading, plan: planView(false), wxErrorText: state.wxError ? 'check your connection.' : '' };
+  }
   const ctx = buildCtx();
   const onDevice = writeAll(ctx);
   let written = onDevice;
@@ -190,6 +185,9 @@ function buildView({ fade = false } = {}) {
     radar = { grid: tileGrid(pl.lat, pl.lon, 7), frame: state.radar.frame, ago: state.radar.frame.time ? relTime(new Date(state.radar.frame.time * 1000).toISOString(), Date.now()) : '' };
   }
   written = { ...written, fine: fineWithHome(written.fine, homeFx.fine, today) };
+  const chores = homeFx.away ? [] : choreRows({
+    chores: s.chores, today, date: target, hour: +ctx.now.slice(11, 13), tonightModel: modelForDate(ctx, addDays(today, 1)), units: ctx.units, done: choreTicks(),
+  });
   state.planWaits = trip.park.filter((p) => p.date === today).flatMap((p) => p.waits);
   const cds = s.show.countdowns === false ? [] : countdowns({
     today,
@@ -198,9 +196,13 @@ function buildView({ fade = false } = {}) {
   });
   return {
     status: 'ready',
+    date: today,
+    place: ctx.model.place.name.toLowerCase(),
+    umbrellaNow: umbrella(ctx), // the tip goes by the built-in call, whoever wrote the rest
     countdowns: cds,
     plan: planView(!!tomorrow),
     home: homeFx,
+    chores,
     radar,
     tags: tagMap(calendarList(state.cal ? state.cal.events : [], s.calendars)),
     canSpeak: canSpeak(),
@@ -214,54 +216,36 @@ function buildView({ fade = false } = {}) {
     ctx,
     written,
     writtenBy,
-    aiNote: s.ai.enabled && s.ai.key && state.aiError ? `claude: ${state.aiError}` : '',
-    fade,
     loading: state.loading,
     wxFetchedAt: state.wxFetchedAt || state.home.fetchedAt,
     wxStale: state.wxStale,
-    awayToday: !!(info && info.where === 'away' && ctx.model !== state.home),
     calendarConnected: !!s.calendar.url,
     hasCalendarData: !!state.cal,
     calFetchedAt: state.cal && state.cal.fetchedAt,
     bridge, // {version, features, inbox, oura, parks, tripDrive, tripReq}; null = not fetched yet
-    calErrorText: state.calError ? describeCalendarError(state.calError) : '',
-    travelLine: (s.calendar.url || s.trip.manual) && state.travel ? travelLine(state.travel, today) : (s.calendar.url && state.cal ? 'checking your calendar for trips…' : ''),
-    travelLineTarget: tomorrow && state.travel ? travelLine(state.travel, target) : '',
-    alertOpen: state.alertOpen,
+    calErrorKind: state.calError ? state.calError.kind : '',
   };
 }
 
 // ---------- verse + install cards ----------
 const isStandalone = () => { try { return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch { return false; } };
-const lastHTML = new Map();
-function setCard(el, html) {
-  if (!el) return;
-  el.hidden = !html;
-  if (!html) { lastHTML.delete(el.id); return; }
-  if (lastHTML.get(el.id) === html) return; // unchanged: leave the DOM (and focus) alone
-  lastHTML.set(el.id, html);
-  el.innerHTML = html;
-}
 function currentVerse() {
   if (!state.verses || !state.verseDay || !state.settings.home || normalizeVerseSettings(state.settings.verse).enabled === false) return null;
   return verseFor(state.verseDay, state.verses);
 }
-/** What is still unfinished on this device (minus what was dismissed in the last 14 days). */
-function currentSetupIssues() {
+/** Everything unfinished or broken on this device, for settings and the tab dot. */
+function currentIssues() {
   const s = state.settings;
-  if (!state.home || !state.verseDay || !s.home || s.show.setup === false) return [];
+  if (!state.home || !s.home) return [];
   const b = state.cal && state.cal.bridge;
-  return visibleIssues(setupIssues({
+  return setupIssues({
     hasCalendarUrl: !!s.calendar.url, calError: state.calError, calFails: state.calFails, bridge: b || null, show: s.show,
-    mealStatus: state.mealStatus, rackStatus: state.rackStatus, hasRackData: !!currentSummary(), today: state.verseDay,
-  }), loadDismissed());
+    mealStatus: state.mealStatus, rackStatus: state.rackStatus, hasRackData: !!currentSummary(), today: homeToday(),
+  });
 }
 function paintCards() {
   const v = currentVerse();
-  setCard(els.verse, v ? verseCardHTML(v, state.settings) : '');
-  setCard(els.setup, setupCardHTML(currentSetupIssues()));
-  const want = installCardWanted({ standalone: isStandalone(), hasHome: !!state.settings.home, hasPrompt: !!state.installEvent, dismissed: installDismissed() });
-  setCard(els.install, want ? installCardHTML() : '');
+  paint(els.verse, v ? verseCardHTML(v, state.settings) : '');
 }
 function toast(text, ms = 4000) {
   const el = els.toast;
@@ -279,14 +263,6 @@ async function shareVerse() {
   }
   try { await navigator.clipboard.writeText(text); toast('verse copied.'); } catch { toast("couldn't copy the verse."); }
 }
-async function installApp() {
-  const e = state.installEvent;
-  if (!e) return;
-  try { e.prompt(); await e.userChoice; } catch { /* ignore */ }
-  state.installEvent = null;
-  setInstallPrompt(null);
-  paintCards();
-}
 function loadVerses() {
   import('./js/verses.js').then((m) => { state.verses = m.default; paintCards(); }).catch(() => { /* no verse card; the rest works */ });
 }
@@ -303,34 +279,62 @@ function takeLaunchParams() {
   const rest = q.toString();
   try { history.replaceState(history.state, '', location.pathname + (rest ? `?${rest}` : '') + location.hash); } catch { /* ignore */ }
 }
+const JUMP_TARGETS = { today: '#now', plan: '#plan', day: '#day' };
 function runLaunch(status) {
   if (!pendingLaunch || status === 'loading') return;
   const p = pendingLaunch;
   pendingLaunch = null;
-  if (p.open === 'settings') openSettings();
-  if (p.jump && status === 'ready') requestAnimationFrame(() => jumpTo(p.jump));
+  const [open, section = ''] = p.open.split('/');
+  if (open === 'settings') go('settings', section);
+  else if (p.jump === 'week') go('week');
+  else if (JUMP_TARGETS[p.jump]) {
+    go('today');
+    requestAnimationFrame(() => { const el = document.querySelector(JUMP_TARGETS[p.jump]); if (el && !el.hidden && p.jump !== 'today') el.scrollIntoView({ block: 'start' }); });
+  }
+}
+
+// ---------- pages, top bar, tabs ----------
+const TAB_ITEMS = [['today', 'today', 'sun', './'], ['week', 'week', 'calendar', '#week'], ['settings', 'settings', 'gear', '#settings']];
+function paintTabs() {
+  const page = currentRoute().page;
+  const dot = currentIssues().some((i) => i.level === 'broken');
+  paint(els.tabs, TAB_ITEMS.map(([key, label, ic]) => `<a href="${key === 'today' ? '#' : `#${key}`}" data-tab="${key}" data-k="tab-${key}"${key === page ? ' aria-current="page"' : ''}>${icon(ic, { size: 21 })}<span>${label}</span>${dot && key === 'settings' ? '<i class="dot" role="img" aria-label="something needs fixing"></i>' : ''}</a>`).join(''));
+}
+let topView = null; // the last view painted, so a page change can redraw the bar at once
+function paintTop() {
+  const r = currentRoute();
+  const back = r.page === 'settings' && r.section ? `<button class="icon-btn" type="button" data-action="back" data-k="back" aria-label="back to settings">${icon('back', { size: 22 })}</button>` : '';
+  els.top.classList.toggle('sub-page', !!back);
+  if (r.page === 'today') paint(els.top, topView ? topbarHTML(topView) : '<b>home life</b>');
+  else paint(els.top, `${back}<b role="heading" aria-level="1">${esc(r.page === 'week' ? 'the week' : r.section ? settingsTitle(r.section) : 'settings')}</b>`);
+  els.top.hidden = false;
+}
+const scrolls = new Map(); // route hash -> scroll position when it was left
+function showPage(route, { from, back }) {
+  if (from) scrolls.set(routeHash(from), window.scrollY);
+  for (const [key, el] of Object.entries(pages)) el.hidden = key !== route.page;
+  paintTop();
+  paintTabs();
+  if (route.page === 'settings') showSettings(route.section);
+  window.scrollTo(0, back ? scrolls.get(routeHash(route)) || 0 : 0);
 }
 
 let obMounted = false;
-function render(opts = {}) {
-  const view = buildView(opts);
-  if (view.status === 'onboarding') {
-    if (obMounted && els.hero.querySelector('#ob-picker')) return;
-    renderAll(view, els);
-    obMounted = true;
-    mountCityPicker(els.hero.querySelector('#ob-picker'), {
+function render() {
+  const view = buildView();
+  topView = view;
+  const picking = view.status === 'onboarding' && obMounted && els.now.querySelector('#ob-picker'); // don't wipe what is being typed
+  if (!picking) renderAll(view, els);
+  if (view.status === 'onboarding' && !picking) {
+    mountCityPicker(els.now.querySelector('#ob-picker'), {
       prefix: 'ob',
       onPick: (place) => { const st = state.settings; st.home = place; onSettingsSaved(st, 'home'); },
     });
-    updateJumpBar({ ready: false, planVisible: false });
-    paintCards();
-    runLaunch(view.status);
-    return;
   }
-  obMounted = false;
-  renderAll(view, els);
-  updateJumpBar({ ready: view.status === 'ready', planVisible: !els.plan.hidden });
+  obMounted = view.status === 'onboarding';
   paintCards();
+  paintTop();
+  paintTabs();
   runLaunch(view.status);
 }
 
@@ -369,7 +373,7 @@ async function runTravel(maxUncached) {
   let detected = null;
   if (state.cal) {
     try {
-      detected = await detectTrips({ events: filterEvents(state.cal.events, state.settings.calendars), home: { lat: h.lat, lon: h.lon }, today: homeToday(), geocode: makeGeocoder({ maxUncached }) });
+      detected = await detectTrips({ events: filterEvents(state.cal.events, state.settings.calendars), home: { lat: h.lat, lon: h.lon }, today: homeToday(), geocode: makeGeocoder({ maxUncached }), ignore: state.settings.trip.ignore || [] });
     } catch { detected = state.travel; } // keep previous
   }
   // a trip typed in settings works without the calendar, and wins over detected trips on the same dates
@@ -538,7 +542,7 @@ async function refresh({ manual = false } = {}) {
       const hadTravel = !!state.travel;
       await runTravel(12);
       await loadTripModels(true);
-      if (state.travel || hadTravel) render();
+      if (state.travel || hadTravel) { render(); refreshStatus(); }
       await refetchIfTravelChanged();
       await loadExtras();
       render();
@@ -586,7 +590,7 @@ async function maybeAI() {
     state.ai = { fp, at: Date.now(), model: a.model, result };
     setJSON(KEYS.ai, state.ai);
     state.aiError = null;
-    render({ fade: true });
+    render();
   } catch (e) {
     state.aiError = friendlyAiError(e);
     state.aiFailAt = Date.now();
@@ -602,30 +606,29 @@ function speechText(view) {
 }
 function speechBase(view) {
   if (view.status !== 'ready') return '';
-  const h = view.home || {};
-  if (view.tomorrow) {
-    const t = view.tomorrow;
-    return readAloudText({ lead: `tomorrow, ${t.headline_lead}`, accent: t.headline_accent, narrative: t.narrative, chips: [...t.chips, ...(h.chipsTomorrow || [])] });
-  }
+  const t = view.tomorrow;
   const w = view.written;
-  const extra = h.chipsToday || [];
+  const umb = t ? t.umbrella : view.umbrellaNow;
+  const v = view.calendarConnected && view.hasCalendarData ? yourDay(view.ctx.events, view.ctx.now, { date: t ? view.target : null }) : null;
+  const rd = view.home && view.home.rundown;
   const chips = [
-    { label: 'umbrella', text: w.umbrella }, { label: 'wear', text: w.wear },
-    w.leave_chip ? { label: 'leave', text: w.leave_chip.replace(/^leave\s+/, '') } : null,
-    ...extra.filter((c) => c.after === 'leave'),
-    { label: 'best window', text: w.best_window },
-    w.inbox_chip ? { label: 'inbox', text: w.inbox_chip } : null,
-    ...extra.filter((c) => c.after !== 'leave'),
-  ].filter(Boolean);
-  const planNext = view.plan && view.plan.mode === 'today' && view.plan.next ? `next on the plan: ${view.plan.next.title} at ${view.plan.next.clock}.` : '';
-  return readAloudText({ lead: w.headline_lead, accent: w.headline_accent, narrative: w.narrative, chips, note: [h.rundown ? h.rundown.note : '', planNext].filter(Boolean).join(' ') });
+    { label: 'wear', text: t ? t.wear : w.wear },
+    /^yes, /.test(umb || '') ? { label: 'umbrella', text: umb.slice(5) } : null,
+    ...((v && v.upcoming) || []).slice(0, 3).map((e) => ({ label: fmtClock(e.ls), text: e.title })),
+  ];
+  return readAloudText({
+    lead: t ? `tomorrow, ${t.headline_lead}` : w.headline_lead,
+    accent: t ? t.headline_accent : w.headline_accent,
+    narrative: t ? t.narrative : w.narrative,
+    chips,
+    note: rd && rd.forDate === view.target ? rd.note : '',
+  });
 }
 
 // ---------- trip plan ----------
 function renderPlanOnly() {
   if (!state.settings.home) return;
   renderPlanCard(planView(eveningEditionNow()), els.plan);
-  updateJumpBar({ ready: !els.hourly.hidden, planVisible: !els.plan.hidden });
 }
 const planHost = {
   getPlan: () => state.plan,
@@ -707,6 +710,13 @@ async function reloadSource(kind) {
   refreshStatus();
 }
 
+/** The city you are in now: the trip's while away, else home. */
+function currentPlace() {
+  const info = state.travel ? state.travel.dayInfo(homeToday()) : null;
+  if (info && info.where === 'away' && info.trip) return info.trip.city;
+  return state.settings.home ? state.settings.home.name : '';
+}
+
 function getStatus() {
   const off = state.home ? state.home.offset : 0;
   const b = state.cal && state.cal.bridge;
@@ -715,7 +725,14 @@ function getStatus() {
     bridge: b ? { version: b.version, features: b.features } : null,
     oura: b ? { version: b.version, data: b.oura } : null,
     today: homeToday(),
-    trips: state.travel ? state.travel.trips.map((t) => ({ city: t.city, departDate: t.departDate, returnDate: t.returnDate, manual: !!t.manual })) : [],
+    issues: currentIssues(),
+    trips: state.travel ? state.travel.trips.map((t) => ({
+      id: t.id, city: t.city, departDate: t.departDate, returnDate: t.returnDate, manual: !!t.manual,
+      source: t.source || (t.manual ? 'manual' : 'calendar'), open: !!t.open, departKnown: t.departKnown !== false, ignored: !!t.ignored,
+    })) : [],
+    place: currentPlace(),
+    ai: { error: state.aiError || '' },
+    installed: isStandalone(),
     calendars: calendarList(state.cal ? state.cal.events : [], state.settings.calendars),
     bridgeExtras: b && b.version >= 3 ? { briefing: b.briefing, birthdays: b.birthdays, parks: b.parks, tripDrive: b.tripDrive } : null,
     meals: (() => {
@@ -777,31 +794,47 @@ function registerSW() {
 }
 
 // ---------- boot ----------
-/** Taps on the collapsible bits of the main screen. Returns true when it handled the click. */
-function handleUiClick(e) {
-  const t = e.target.closest('[data-toggle], [data-toggle-row], [data-jump], details.plan-todo > summary');
+const CHORES_KEY = 'hl.chores.done';
+const choreTicks = () => getJSON(CHORES_KEY) || {};
+/** A tick on a chore. An "every n days" task also counts as done today in the settings; unticking puts it back. */
+function setChoreDone(key, on) {
+  const today = datePart(buildCtx().now);
+  const row = (topView.chores || []).find((c) => c.key === key);
+  if (!row) return;
+  const ticks = Object.fromEntries(Object.entries(choreTicks()).filter(([, t]) => t.date >= addDays(today, -2)));
+  const chore = (state.settings.chores || []).find((c) => (c.id || c.name) === row.ids[0]);
+  const repeats = chore && chore.rule && chore.rule.type === 'days';
+  if (on) {
+    ticks[key] = { date: today, label: row.label, text: row.text, prev: repeats ? chore.last || '' : '' };
+    if (repeats) chore.last = today;
+  } else {
+    if (repeats && ticks[key]) chore.last = ticks[key].prev;
+    delete ticks[key];
+  }
+  setJSON(CHORES_KEY, ticks);
+  if (repeats) saveSettings(state.settings);
+  render();
+}
+
+/** A tap on anything that folds open. The choice is remembered and the pages repaint. */
+function handleFold(e) {
+  const t = e.target.closest('[data-toggle]');
   if (!t) return false;
-  if (t.matches('summary')) { ui.todo = !t.parentElement.open; return false; } // the details element toggles itself
-  if (t.dataset.jump) { jumpTo(t.dataset.jump); return true; }
   const open = t.getAttribute('aria-expanded') !== 'true';
-  if (t.dataset.toggleRow) { ui.rows.set(t.dataset.toggleRow, open); renderPlanOnly(); return true; }
-  const k = t.dataset.toggle;
-  if (k === 'narrative') ui.narrative = open;
-  else if (k === 'chips') ui.chips = open;
-  else if (k.startsWith('rd:')) ui.rd[k.slice(3)] = open;
-  else return false;
+  if (t.dataset.toggle === 'fine') setFineOpen(open); else ui.open.set(t.dataset.toggle, open);
   render();
   return true;
 }
 
 function wire() {
   document.addEventListener('click', (e) => {
-    if (handleUiClick(e)) return;
+    if (handleFold(e)) return;
     const b = e.target.closest('[data-action]');
     if (!b) return;
     const a = b.dataset.action;
-    if (a === 'open-settings') openSettings();
-    else if (a === 'open-settings-calendar') openSettings('calendar');
+    if (a === 'open-settings') go('settings');
+    else if (a === 'open-settings-calendar') go('settings', 'google');
+    else if (a === 'back') go('settings', '', { back: true });
     else if (a === 'refresh' || a === 'retry') refresh({ manual: true });
     else if (a === 'show-today' || a === 'show-tomorrow') {
       state.showToday = a === 'show-today' && state.home ? datePart(localNow(state.home.offset)) : '';
@@ -809,18 +842,16 @@ function wire() {
       render();
       if (!state.showToday) return;
       maybeAI();
-    } else if (a === 'open-settings-trip') openSettings('trip');
+    } else if (a === 'open-settings-trip') go('settings', 'trips');
     else if (a === 'open-plan') openPlanSheet();
     else if (a === 'share-verse') shareVerse();
-    else if (a === 'install-app') installApp();
-    else if (a === 'setup-open') openSettings(b.dataset.section);
-    else if (a === 'setup-dismiss') { dismissIssue(b.dataset.id); paintCards(); }
-    else if (a === 'install-dismiss') { dismissInstall(); paintCards(); }
     else if (a === 'speak') {
       toggleSpeech(speechText(buildView()), { onChange: (on) => { state.speaking = on; render(); } });
     }
   });
   document.addEventListener('change', (e) => {
+    const chore = e.target.closest && e.target.closest('input[data-chore]');
+    if (chore) { setChoreDone(chore.dataset.chore, chore.checked); return; }
     const pbox = e.target.closest && e.target.closest('input[data-plan-item], input[data-plan-check]');
     if (pbox && state.plan) {
       const id = pbox.dataset.planItem || pbox.dataset.planCheck;
@@ -836,20 +867,8 @@ function wire() {
     const key = checksKey(box.dataset.trip);
     setJSON(key, setCheck(getJSON(key), box.dataset.check, box.checked));
   });
-  document.addEventListener('toggle', (e) => {
-    if (e.target.matches && e.target.matches('details.alert')) state.alertOpen = e.target.open;
-  }, true);
-  document.addEventListener('toggle', (e) => {
-    const t = e.target;
-    if (t.matches && t.matches('details.wp-more') && t.dataset.date) { if (t.open) ui.wk.add(t.dataset.date); else ui.wk.delete(t.dataset.date); }
-  }, true);
-  document.addEventListener('toggle', (e) => {
-    if (e.target.matches && e.target.matches('details.fine-more')) setFineOpen(e.target.open);
-  }, true);
-  let clampRaf = 0;
-  const reclamp = () => { cancelAnimationFrame(clampRaf); clampRaf = requestAnimationFrame(() => syncClamps(els.hero)); };
-  window.addEventListener('resize', reclamp);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(reclamp);
+  // the settings title differs between phone and computer widths
+  window.matchMedia('(min-width: 960px)').addEventListener('change', paintTop);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.settings.home) {
       if (Date.now() - state.lastRefresh > STALE_MS) refresh();
@@ -858,11 +877,19 @@ function wire() {
   });
   setInterval(() => { if (document.visibilityState === 'visible' && state.settings.home) refresh(); }, 15 * 60 * 1000);
   // keep "now" fresh (your day, current hour) between refreshes
-  setInterval(() => { if (document.visibilityState === 'visible' && state.home && !els.dialog.open) render(); }, 5 * 60 * 1000);
+  setInterval(() => { if (document.visibilityState === 'visible' && state.home) render(); }, 5 * 60 * 1000);
   // the plan card counts down in minutes, so it re-renders on its own between the full renders
-  setInterval(() => { if (document.visibilityState === 'visible' && state.plan && !els.plan.hidden && !els.dialog.open) renderPlanOnly(); }, 60 * 1000);
-  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); state.installEvent = e; setInstallPrompt(e); paintCards(); });
-  window.addEventListener('appinstalled', () => { state.installEvent = null; clearInstallDismissal(); setInstallPrompt(null); paintCards(); });
+  setInterval(() => { if (document.visibilityState === 'visible' && state.plan && !els.plan.hidden) renderPlanOnly(); }, 60 * 1000);
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); setInstallPrompt(e); });
+  window.addEventListener('appinstalled', () => setInstallPrompt(null));
+  els.tabs.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-tab]');
+    if (!tab || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    const r = currentRoute();
+    if (tab.dataset.tab !== r.page || r.section) go(tab.dataset.tab);
+    else window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
 }
 
 function boot() {
@@ -871,21 +898,21 @@ function boot() {
   loadVerses();
   wire();
   initPlanUI(planHost); // before initSettings: the settings sheet paints the plan section as it builds
-  initSettings(els.dialog, { getSettings: () => cloneSettings(state.settings), save: onSettingsSaved, getStatus, reload: reloadSource });
+  initSettings(pages.settings, { getSettings: () => cloneSettings(state.settings), save: onSettingsSaved, getStatus, reload: reloadSource, go });
   pruneTripChecks();
   initPlanSheet();
-  initJumpBar(els.jump, { openSettings: () => openSettings() });
   offerPlanFromHash();
   window.addEventListener('hashchange', offerPlanFromHash); // a plan link opened while the app is already running
   const offerSetup = () => offerSetupFromHash({ getSettings: () => cloneSettings(state.settings), apply: applySetupSettings });
   offerSetup();
   window.addEventListener('hashchange', offerSetup); // a setup link opened while the app is already running
+  initRoute({ onChange: showPage }); // after the import handlers, so they read their links first
   if (!state.settings.home) { render(); registerSW(); return; }
   restoreFromCache();
   render();
   if (state.home && (state.cal || state.settings.trip.manual)) {
     // trips from cached geocodes only, then cached trip forecasts — instant
-    runTravel(0).then(() => loadTripModels(false)).then(() => render()).finally(() => refresh());
+    runTravel(0).then(() => loadTripModels(false)).then(() => { render(); refreshStatus(); }).finally(() => refresh());
   } else refresh();
   registerSW();
 }

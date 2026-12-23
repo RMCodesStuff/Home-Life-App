@@ -58,38 +58,11 @@ test('leaveNote: leave by, drive time, and a wet-roads nudge at 40% rain', () =>
   assert.equal(I.leaveNote(ev({ travel: undefined }), m.hours), '');
 });
 
-test('leave chip: next timed event with a drive within 4 hours, short lowercase title', () => {
-  const ctx = ctxAt('2026-11-21T06:40', { events: [ev()] });
-  assert.equal(I.leaveChip(ctx), 'leave 7:33 for church service downtown, 22 min');
-  assert.equal(I.leaveChip({ ...ctx, events: [ev({ title: 'Big Family Reunion Picnic Day' })] }), 'leave 7:33 for big family reunion, 22 min');
-  // more than 4 hours out: no chip
-  assert.equal(I.leaveChip({ ...ctx, now: '2026-11-21T03:30' }), '');
-  // 4 hours exactly still counts
-  assert.equal(I.leaveChip({ ...ctx, now: '2026-11-21T04:00' }), 'leave 7:33 for church service downtown, 22 min');
-  // departure already due: say so
-  assert.equal(I.leaveChip({ ...ctx, now: '2026-11-21T07:45' }), 'leave now for church service downtown, 22 min');
-  // events without a drive, all-day events and past events are ignored; the earliest with a drive wins
-  const noTravel = ev({ id: 'n', travel: undefined, ls: '2026-11-21T07:00' });
-  const later = ev({ id: 'l', title: 'Dentist', ls: '2026-11-21T10:00', travel: { minutes: 15, miles: 5, leaveBy: '2026-11-21T09:40' } });
-  assert.equal(I.leaveChip({ ...ctx, events: [later, noTravel, ev()] }), 'leave 7:33 for church service downtown, 22 min');
-  assert.equal(I.leaveChip({ ...ctx, events: [noTravel] }), '');
-  assert.equal(I.leaveChip({ ...ctx, now: '2026-11-21T09:30', events: [ev()] }), '');
-});
 
 // ------------------------------------------------------------------ inbox + packages
 
 const W = (from, reason) => ({ id: from, from, subject: 'subject', snippet: 'snip', date: '2026-11-19T10:00:00Z', reason, url: 'https://mail.google.com/mail/u/0/#all/x' });
 
-test('inbox chip: count, first sender and reason, 60 characters at most', () => {
-  assert.equal(I.inboxChip({ ok: true, waiting: [W('Little Shop', 'asks you to confirm'), W('Maple Dental', 'wants an rsvp')], packages: [] }), '2 waiting on you · little shop asks you to confirm');
-  assert.equal(I.inboxChip({ ok: true, waiting: [W('Maple Dental', 'wants an rsvp')], packages: [] }), '1 waiting on you · maple dental wants an rsvp');
-  const long = I.inboxChip({ ok: true, waiting: [W('The Extraordinarily Long Sender Name Association', 'waiting for your reply')], packages: [] });
-  assert.ok(long.length <= 60, long);
-  assert.ok(long.endsWith('…'));
-  assert.equal(I.inboxChip({ ok: true, waiting: [], packages: [] }), '');
-  assert.equal(I.inboxChip(null), '');
-  assert.equal(I.inboxChip({ ok: false, error: 'disabled', waiting: [], packages: [] }), '');
-});
 
 test('package note: weather pairing for rain, heat and freezing; none for delivered or tomorrow', () => {
   const pkg = (status) => ({ id: 'p', merchant: 'Northwind', status });
@@ -169,8 +142,6 @@ test('easy pace: best window gains a suffix only when readiness is under 70', ()
 test('writeAll carries the new fields and stays lowercase', () => {
   const inbox = { ok: true, waiting: [W('Little Shop', 'asks you to confirm')], packages: [{ id: 'p1', merchant: 'Northwind', status: 'out for delivery', subject: 's', date: 'd', url: '' }] };
   const w = I.writeAll(ctxAt('2026-11-21T06:40', { events: [ev()], inbox, oura: oura(64) }, wetAfternoon()));
-  assert.equal(w.leave_chip, 'leave 7:33 for church service downtown, 22 min');
-  assert.equal(w.inbox_chip, '1 waiting on you · little shop asks you to confirm');
   assert.match(w.body_note, /^readiness 64, lower than your usual 80/);
   assert.match(w.best_window, / · easy pace$/);
   assert.deepEqual(w.package_notes, [{ id: 'p1', note: 'northwind package out for delivery, rain after 2pm, grab it early' }]);
@@ -178,7 +149,7 @@ test('writeAll carries the new fields and stays lowercase', () => {
   assert.equal(w.leave_notes[0].note, 'leave by 7:33 · 22 min drive');
   // nothing connected: empty strings and lists, never undefined
   const bare = I.writeAll(ctxAt('2026-11-21T06:40'));
-  assert.deepEqual([bare.leave_chip, bare.inbox_chip, bare.body_note], ['', '', '']);
+  assert.equal(bare.body_note, '');
   assert.deepEqual(bare.package_notes, []);
   assert.deepEqual(bare.leave_notes, []);
 });
@@ -275,7 +246,6 @@ test('buildFacts: inbox (no snippets), packages, travel and oura; SCHEMA and pro
   assert.ok(Object.keys(SCHEMA.properties).every((k) => SCHEMA.required.includes(k)));
   assert.match(SYSTEM_PROMPT, /body_note/);
   assert.match(SYSTEM_PROMPT, /never medical advice/);
-  assert.match(SYSTEM_PROMPT, /leave by/);
   assert.match(SYSTEM_PROMPT, /package/);
 });
 
@@ -298,7 +268,7 @@ test('mergeWritten: body_note comes from claude only when there is oura data', (
   assert.equal(mergeWritten(withOura, { ...ai, body_note: '  ' }).body_note, withOura.body_note);
   const without = I.writeAll(ctxAt('2026-11-21T06:40'));
   assert.equal(mergeWritten(without, ai).body_note, '');
-  assert.equal(mergeWritten(withOura, ai).leave_chip, withOura.leave_chip); // on-device chips survive the merge
+  assert.deepEqual(mergeWritten(withOura, ai).package_notes, withOura.package_notes); // on-device only fields survive the merge
 });
 
 // ------------------------------------------------------------------ small helpers
@@ -324,14 +294,14 @@ test('manifest time zone, settings defaults', () => {
   assert.equal(out.timeZone, 'America/Denver');
   assert.ok(!personalManifest(m).includes('__TIME_ZONE__'));
   assert.deepEqual(DEFAULT_SETTINGS.show, {
-    inbox: true, leaveBy: true, oura: true, tripPrep: true, parks: true, rundown: true, birthdays: true, speak: true, dinner: true, workout: true, kidTips: true, radar: true, dust: true, countdowns: true, setup: true,
+    inbox: true, leaveBy: true, oura: true, tripPrep: true, parks: true, rundown: true, birthdays: true, speak: true, dinner: true, workout: true, kidTips: true, radar: true, dust: true, countdowns: true,
   });
   assert.equal(DEFAULT_SETTINGS.phoenix.power.enabled, false, 'power peak is off by default');
   assert.equal(DEFAULT_SETTINGS.phoenix.watering.enabled, false, 'watering is off by default');
   assert.deepEqual(DEFAULT_SETTINGS.chores, [], 'no chores until you add one');
   assert.deepEqual(DEFAULT_SETTINGS.workout, { workCalendars: null, window: 'any' });
   assert.deepEqual(DEFAULT_SETTINGS.evening, { enabled: true, start: '18:00' });
-  assert.deepEqual(DEFAULT_SETTINGS.trip, { manual: null, checklist: null });
+  assert.deepEqual(DEFAULT_SETTINGS.trip, { manual: null, checklist: null, ignore: [] });
 });
 
 // ------------------------------------------------------------------ fetch timeout vs network failure

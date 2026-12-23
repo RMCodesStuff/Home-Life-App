@@ -1,12 +1,16 @@
-// Main-screen UI rules: chip limit, to-do and row defaults, jump bar targets, and the collapsed plan card / rundown markup. All fictional.
+// The today and week pages: what folds open, the rundown rows, the trip plan card and the small layout rules.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ui, limitChips, todoDefaultOpen, todoIsOpen, rowExpanded, jumpItems, jumpKeyForSection, pickActiveJump, JUMP_ITEMS, CHIP_LIMIT } from '../js/uistate.js';
+import fs from 'node:fs';
+import { ui, isOpen, todoDefaultOpen } from '../js/uistate.js';
 import { normalizePlan, composePlan } from '../js/plan.js';
 import { planCardHTML, planSheetHTML } from '../js/planui.js';
-import { rundownHTML } from '../js/render.js';
+import { rundownRows, rundownHTML, hourSteps, placeBreaks, nextStart, unwrapAlert, stripHTML } from '../js/render.js';
+import { normalize } from '../js/weather.js';
+import { buildResult } from '../js/travel.js';
 
-const reset = () => { ui.narrative = false; ui.chips = false; ui.rows.clear(); ui.todo = null; ui.rd = {}; };
+const raw = JSON.parse(fs.readFileSync(new URL('./fixtures/forecast.json', import.meta.url), 'utf8'));
+const reset = () => ui.open.clear();
 const at = (iso) => Date.parse(iso);
 const sat = (hhmm) => at(`2027-03-06T${hhmm}:00-07:00`);
 const mk = (n = 3) => normalizePlan({
@@ -23,133 +27,118 @@ const mk = (n = 3) => normalizePlan({
 });
 const WAITS = [{ name: 'Comet Coaster', minutes: 30 }, { name: 'Teacups', minutes: 5 }];
 
-test('limitChips shows the first four and counts the rest', () => {
-  const six = ['1', '2', '3', '4', '5', '6'];
-  assert.deepEqual(limitChips(six, false), { shown: ['1', '2', '3', '4'], hidden: 2 });
-  assert.deepEqual(limitChips(six, true), { shown: six, hidden: 0 });
-  assert.deepEqual(limitChips(six.slice(0, 4), false), { shown: six.slice(0, 4), hidden: 0 });
-  assert.deepEqual(limitChips([], false), { shown: [], hidden: 0 });
-  assert.deepEqual(limitChips(null, false), { shown: [], hidden: 0 });
-  assert.equal(CHIP_LIMIT, 4);
-});
-
-test('to-do list opens when short, before the first stop, or looking ahead; a remembered choice wins', () => {
+test('what starts open, and a tap wins', () => {
+  reset();
+  assert.equal(isOpen('x'), false);
+  assert.equal(isOpen('x', true), true);
+  ui.open.set('x', false);
+  assert.equal(isOpen('x', true), false);
   assert.equal(todoDefaultOpen({ count: 3, status: 'during', mode: 'today' }), true);
   assert.equal(todoDefaultOpen({ count: 4, status: 'during', mode: 'today' }), false);
   assert.equal(todoDefaultOpen({ count: 6, status: 'before', mode: 'today' }), true);
-  assert.equal(todoDefaultOpen({ count: 6, status: 'after', mode: 'today' }), false);
   assert.equal(todoDefaultOpen({ count: 6, mode: 'soon' }), true);
-  assert.equal(todoDefaultOpen({ count: 6, mode: 'tomorrow' }), true);
-  assert.equal(todoIsOpen({ count: 6, status: 'during', mode: 'today' }, null), false);
-  assert.equal(todoIsOpen({ count: 6, status: 'during', mode: 'today' }, true), true);
-  assert.equal(todoIsOpen({ count: 1, status: 'during', mode: 'today' }, false), false);
-});
-
-test('rows: the current row starts open, a user choice wins', () => {
-  const rows = new Map();
-  assert.equal(rowExpanded('x', true, rows), true);
-  assert.equal(rowExpanded('x', false, rows), false);
-  rows.set('x', false);
-  assert.equal(rowExpanded('x', true, rows), false);
-  rows.set('y', true);
-  assert.equal(rowExpanded('y', false, rows), true);
-});
-
-test('jump bar items and targets', () => {
-  assert.deepEqual(jumpItems({ planVisible: false }).map((i) => i.key), ['today', 'day', 'week', 'settings']);
-  assert.deepEqual(jumpItems({ planVisible: true }).map((i) => i.key), ['today', 'plan', 'day', 'week', 'settings']);
-  const t = Object.fromEntries(JUMP_ITEMS.map((i) => [i.key, i.target]));
-  assert.equal(t.today, '#hero');
-  assert.equal(t.plan, '#plan');
-  assert.equal(t.day, '#hourly .yourday');
-  assert.equal(JUMP_ITEMS.find((i) => i.key === 'day').fallback, '#hourly');
-  assert.equal(t.week, '#week');
-  assert.equal(t.settings, null);
-  assert.equal(jumpKeyForSection('hero', true), 'today');
-  assert.equal(jumpKeyForSection('rundown', true), 'plan');
-  assert.equal(jumpKeyForSection('rundown', false), 'today');
-  assert.equal(jumpKeyForSection('fine', false), 'week');
-  assert.equal(jumpKeyForSection('nope', false), null);
-});
-
-test('active jump item: the last section in the top band wins, otherwise keep the previous', () => {
-  assert.equal(pickActiveJump(['hero'], true, null), 'today');
-  assert.equal(pickActiveJump(['hero', 'plan'], true, null), 'plan');
-  assert.equal(pickActiveJump(['hourly', 'week'], false, 'today'), 'week');
-  assert.equal(pickActiveJump([], false, 'day'), 'day');
-  assert.equal(pickActiveJump([], true, null), null);
-  assert.equal(pickActiveJump([], false, 'plan'), 'today', 'plan card went away');
-});
-
-test('plan card: rows are collapsed, the current row is open, details sit behind the toggle', () => {
-  reset();
-  const v = composePlan(mk(), { nowMs: sat('10:05'), waits: WAITS });
-  const html = planCardHTML(v);
-  const rowB = html.split('<li class="plan-row').find((x) => x.includes('data-plan-item="b"'));
-  assert.ok(html.includes('plan-row is-now'));
-  assert.match(rowB, /aria-expanded="true"/, 'current row (teacups) starts open');
-  const rowC = html.split('<li class="plan-row').find((x) => x.includes('data-plan-item="c"'));
-  assert.ok(!rowC.includes('aria-expanded'), 'a stop with nothing more to show has no toggle');
-  ui.rows.set('b', false);
-  const closed = planCardHTML(v).split('<li class="plan-row').find((x) => x.includes('data-plan-item="b"'));
-  assert.match(closed, /aria-expanded="false"/);
-  assert.match(closed, /class="plan-detail"[^>]*hidden/);
-  assert.match(closed, /plan-wait/, 'live wait chip stays on the collapsed line');
-  assert.ok(closed.indexOf('plan-wait') < closed.indexOf('plan-tag-food'), 'waits come before tags');
   reset();
 });
 
-test('plan card: to-do list is a details element that follows the open rule and is remembered', () => {
+test('plan card: the current stop is marked and open, waits and tags are one muted line', () => {
   reset();
-  const few = planCardHTML(composePlan(mk(3), { nowMs: sat('10:05') }));
-  assert.match(few, /<details class="plan-todo" open><summary>to do · 3/);
-  const many = planCardHTML(composePlan(mk(5), { nowMs: sat('10:05') }));
-  assert.match(many, /<details class="plan-todo"><summary>to do · 5/);
-  const before = planCardHTML(composePlan(mk(5), { nowMs: sat('08:00') }));
-  assert.match(before, /<details class="plan-todo" open>/);
-  ui.todo = true;
-  assert.match(planCardHTML(composePlan(mk(5), { nowMs: sat('10:05') })), /<details class="plan-todo" open>/);
-  ui.todo = false;
-  assert.match(planCardHTML(composePlan(mk(2), { nowMs: sat('10:05') })), /<details class="plan-todo"><summary>/);
+  const html = planCardHTML(composePlan(mk(), { nowMs: sat('10:05'), waits: WAITS }));
+  const row = html.split('<li ').find((x) => x.includes('data-plan-item="b"'));
+  assert.match(row, /<span class="tm">now<\/span>/);
+  assert.match(row, /aria-expanded="true"/);
+  assert.match(row, /Teacups 5 min/);
+  assert.match(row, /fantasy lane/);
+  ui.open.set('row:b', false);
+  assert.doesNotMatch(planCardHTML(composePlan(mk(), { nowMs: sat('10:05') })), /fantasy lane/);
+  assert.match(html, /1 earlier/);
+  assert.match(html, /data-action="open-plan"/);
   reset();
 });
 
-test('plan card: the next stop shows its live waits', () => {
+test('plan card: the to-do fold follows the open rule and is remembered', () => {
   reset();
-  const during = planCardHTML(composePlan(mk(), { nowMs: sat('09:30'), waits: WAITS }));
-  const nextBlock = during.slice(during.indexOf('plan-kicker-next'), during.indexOf('plan-todo') > 0 ? during.indexOf('plan-todo') : during.indexOf('plan-list'));
-  assert.match(nextBlock, /Teacups · <b>5 min<\/b>/);
-  const before = planCardHTML(composePlan(mk(), { nowMs: sat('08:00'), waits: WAITS }));
-  assert.match(before.slice(before.indexOf('first up'), before.indexOf('plan-todo')), /Comet Coaster · <b>30 min<\/b>/);
+  assert.match(planCardHTML(composePlan(mk(3), { nowMs: sat('10:05') })), /data-toggle="todo"[^>]*aria-expanded="true">to do · 3/);
+  assert.match(planCardHTML(composePlan(mk(5), { nowMs: sat('10:05') })), /aria-expanded="false">to do · 5/);
+  ui.open.set('todo', true);
+  assert.match(planCardHTML(composePlan(mk(5), { nowMs: sat('10:05') })), /data-plan-check="t4"/);
+  reset();
 });
 
-test('whole-trip sheet still shows every detail with no toggles', () => {
+test('whole-trip sheet still shows every detail with no folds', () => {
   const html = planSheetHTML(mk(), {});
   assert.ok(html.includes('main gate') && html.includes('be early') && html.includes('Robin meets us'));
-  assert.ok(!html.includes('data-toggle-row'));
+  assert.ok(!html.includes('data-toggle'));
 });
 
-test('rundown: sections show a heading and summary; details open on tap; action buttons stay visible', () => {
+const view = (over = {}) => ({
+  target: '2026-12-15', calendarConnected: true, settings: { show: { inbox: true } }, ctx: { oura: null }, nowMs: Date.parse('2026-12-15T13:40:00Z'),
+  chores: [{ key: 'bins:2026-12-16', label: 'trash', text: 'goes out tonight', done: false }],
+  written: { package_notes: [], body_note: '' },
+  bridge: { version: 3, inbox: { ok: true, waiting: [{ id: 'm', from: 'Little Shop', reason: 'asks you to confirm', subject: '<b>hi</b>', date: '2026-12-15T12:00:00Z', url: 'https://mail.example.com/m' }], packages: [] } },
+  home: { dinner: { meals: { dinner: { name: 'Chicken Tacos' } }, eatBy: 'dinner club at 7, eat by 6:15' },
+    rundown: { clock: '5:41am', forDate: '2026-12-15', stale: false, note: 'a quiet day.', money: { line: 'one bill', bills: [{ text: 'card · $12 · tue' }], budget: null, over: [], notable: [] }, fantasy: null, playlist: null } },
+  ...over,
+});
+
+test('rundown rows: order, one mail links straight out, several fold open', () => {
+  const rows = rundownRows(view());
+  assert.deepEqual(rows.map((r) => r.key), ['bins:2026-12-16', 'waiting', 'dinner', 'money']);
+  assert.deepEqual(rows[1], { key: 'waiting', label: 'waiting', text: 'little shop asks you to confirm', href: 'https://mail.example.com/m' });
+  assert.equal(rows[2].text, 'chicken tacos · eat by 6:15');
+  const two = view();
+  two.bridge.inbox.waiting.push({ id: 'n', from: 'Bank', reason: 'wants a reply', subject: 's', date: '2026-12-15T11:00:00Z', url: '' });
+  const w = rundownRows(two)[1];
+  assert.equal(w.text, 'little shop asks you to confirm · 1 more');
+  assert.equal(w.detail.length, 2);
+});
+
+test('rundown: tomorrow stops before sleep and money; the note only for its own day; mail is escaped', () => {
   reset();
-  const view = { home: { rundown: {
-    sub: 'from claude at 5:41am', note: 'a quiet day.',
-    money: { line: '2 bills due this week', bills: [{ text: 'card · $12.00 · tue' }], budget: null, over: [], notable: [] },
-    fantasy: { line: 'lineup locks 11am', alerts: ['a starter is questionable'], swaps: [], waivers: [] },
-    playlist: { name: 'Westbound', why: 'road trip', url: 'https://open.spotify.com/playlist/abc' },
-  } } };
-  const html = rundownHTML(view);
-  assert.ok(html.includes('a quiet day.'), 'note stays visible');
-  assert.match(html, /data-toggle="rd:money" aria-expanded="false" aria-controls="rd-money"/);
-  assert.match(html, /id="rd-money" hidden/);
-  assert.ok(html.includes('2 bills due this week'), 'summary visible');
-  assert.match(html, /<a class="btn btn-accent rd-btn" href="https:\/\/open.spotify.com/, 'spotify button outside the collapsed detail');
-  ui.rd.money = true;
-  const open = rundownHTML(view);
-  assert.match(open, /aria-expanded="true"/);
-  assert.doesNotMatch(open, /id="rd-money" hidden/);
-  assert.match(open, /id="rd-fantasy" hidden/);
-  // nothing more to show: a plain heading and line, no toggle
-  const plain = rundownHTML({ home: { rundown: { sub: 's', note: '', money: null, fantasy: { line: 'quiet day', alerts: [], swaps: [], waivers: [] }, playlist: null } } });
-  assert.ok(plain.includes('quiet day') && !plain.includes('data-toggle'));
+  const ahead = view({ tomorrow: {}, target: '2026-12-16' });
+  assert.ok(!rundownRows(ahead).some((r) => r.key === 'money'));
+  assert.ok(!rundownHTML(ahead).includes('a quiet day.'));
+  assert.ok(rundownHTML(view()).includes('a quiet day.'));
+  ui.open.set('rd:waiting', true);
+  const v = view();
+  v.bridge.inbox.waiting[0].url = '';
+  const html = rundownHTML(v);
+  assert.ok(html.includes('&lt;b&gt;hi') && !html.includes('<b>hi'));
+  assert.equal(rundownHTML(view({ chores: [], bridge: null, home: {} })), '', 'nothing to say: no card');
   reset();
+});
+
+test('hours: now and six two-hour steps, am or pm only where it changes', () => {
+  const model = normalize(raw, {}, 'imperial');
+  const now = model.hours[30].time; // 6am on the second day of the fixture
+  const steps = hourSteps(model, now);
+  assert.deepEqual(steps.map((s) => s.label), ['now', '8am', '10', 'noon', '2pm', '4', '6']);
+  assert.deepEqual(hourSteps(model, now, now.slice(0, 10)).map((s) => s.label), ['6am', '8', '10', 'noon', '2pm', '4', '6']);
+  assert.match(stripHTML({ ctx: { model, now } }), />now<\/span><span>[^<]*(am|pm)<\/span>/, 'the strip is labelled like the columns');
+});
+
+test('week: place separators where an away stretch starts and ends', () => {
+  const travel = buildResult([{ id: 'p', city: 'Portland', region: '', lat: 45.5, lon: -122.7, departDate: '2026-12-18', returnDate: '2026-12-21', lodging: true }]);
+  const dates = ['17', '18', '19', '20', '21', '22', '23'].map((d) => `2026-12-${d}`);
+  assert.deepEqual(placeBreaks(travel, dates, 'Phoenix'), ['', '', 'in portland', '', '', 'back in phoenix', '']);
+});
+
+test('the next day with something on the clock', () => {
+  const e = [{ allDay: false, date: '2026-12-18', ls: '2026-12-18T16:00', title: 'Museum visit' }];
+  assert.equal(nextStart(e, '2026-12-15', '2026-12-15'), 'friday starts at 4pm with Museum visit');
+  assert.equal(nextStart(e, '2026-12-18', '2026-12-18'), '');
+});
+
+test('money details: a small word per group, one line per item', () => {
+  const row = (line) => rundownRows({ home: { rundown: { money: { line, bills: [{ text: 'city power · $88.20 · thursday' }, { text: 'water · $40 · friday' }], budget: { text: '$4,120 of $6,000', status: 'on pace' }, over: [], notable: [] } } }, settings: { show: {} } }).find((r) => r.key === 'money');
+  const due = [{ head: 'due' }, { text: 'city power · $88.20 · thursday' }, { text: 'water · $40 · friday' }, { head: 'budget' }];
+  assert.deepEqual(row('power bill thursday').detail, [...due, { text: '$4,120 of $6,000 · on pace' }]);
+  // without a line of its own the row shows the budget, so the details don't say it again
+  assert.equal(row('').text, '$4,120 of $6,000');
+  assert.deepEqual(row('').detail, [...due, { text: 'on pace' }]);
+});
+
+test('alert text: hand-wrapped lines join; blank lines and "*" items stay', () => {
+  assert.equal(unwrapAlert('* WHAT...Lows near 30 in the\r\ncolder valleys.\r\n\r\n* WHEN...Until\r\n9 AM.\nBring in pets\n* WHERE...Valleys.\n'),
+    '* WHAT...Lows near 30 in the colder valleys.\n\n* WHEN...Until 9 AM. Bring in pets\n* WHERE...Valleys.');
+  assert.equal(unwrapAlert(undefined), '');
 });

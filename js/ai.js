@@ -17,11 +17,9 @@ const str = { type: 'string' };
 export const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['condition', 'headline_lead', 'headline_accent', 'narrative', 'umbrella', 'wear', 'best_window', 'body_note', 'day_notes', 'event_notes'],
+  required: ['condition', 'headline_lead', 'headline_accent', 'narrative', 'umbrella', 'wear', 'best_window', 'body_note'],
   properties: {
     condition: str, headline_lead: str, headline_accent: str, narrative: str, umbrella: str, wear: str, best_window: str, body_note: str,
-    day_notes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['date', 'note'], properties: { date: str, note: str } } },
-    event_notes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'note'], properties: { id: str, note: str } } },
   },
 };
 
@@ -34,7 +32,7 @@ voice
 - times read like "9am", "4:35", "noon". units follow facts.units (imperial = °F and mph, metric = °C and km/h).
 - use only the numbers, places, times and events in the facts. never invent weather, events or places. if something isn't in the facts, leave it out.
 - you may refer to events naturally ("the 9am gym walk") and to trips ("the morning you fly", "the day you head to santa barbara").
-- one short phrase may be wrapped in *asterisks* to render italic, in narrative and day notes only.
+- one short phrase may be wrapped in *asterisks* to render italic, in the narrative only.
 
 fields
 - condition: two or three words like "clear & still", "overcast & breezy", "sunny & mild".
@@ -45,10 +43,8 @@ fields
 - wear: at most 60 characters. what to put on, tied to the first morning event if there is one.
 - best_window: at most 60 characters, the best stretch outside, like "12 to 4pm, 59 to 62°".
 - body_note: at most 140 characters, empty string when facts.oura is null. one or two plain sentences about last night from facts.oura: readiness, how long they slept, and how that compares with their usual (the week averages). readiness 85 or more reads as primed; 70 to 84 as about their usual unless it differs from the week average by more than 5; under 70 as lower than usual, keep it easy today. never medical advice, never alarming, no diagnoses. if readiness is under 70, the best_window may end with " · easy pace".
-- day_notes: one entry for every date in facts.days, same date strings. each at most 90 characters, one or two clauses, one thing worth knowing about that day. if the person is traveling that day, say where and how it compares to home.
-- event_notes: one entry for every event in facts.events that is not all-day, same ids. at most 60 characters: the temperature at the start and what to wear or bring. an event with a travel entry may mention when to leave ("leave by 7:33"), using only travel.leave_by and travel.minutes.
 
-facts.inbox (count and up to 3 items) and facts.packages are things waiting on the person. the narrative may mention a package or something waiting only if it pairs naturally with the weather (a package arriving before the rain, say). otherwise leave them out: the app shows them as chips and a list.
+facts.inbox (count and up to 3 items) and facts.packages are things waiting on the person. the narrative may mention a package or something waiting only if it pairs naturally with the weather (a package arriving before the rain, say). otherwise leave them out: the app shows them as a list.
 
 facts.workout (today's proposed session and window), facts.dinner (tonight's meal), facts.birthdays, facts.rundown_note (a note from this morning's rundown) and facts.park_day (a theme park today: hours and showtimes) are optional context, often null. the narrative may use one of them in a short clause when it pairs with the weather (a cool garage for the 6am workout, a chilly night for the 9:30 fireworks). never mention money or amounts. otherwise leave them out: the app shows them elsewhere.
 
@@ -130,7 +126,7 @@ export function buildFacts(ctx, onDevice, extras = {}) {
     travel: {
       line: tl,
       today_flag: info.flag,
-      trips: ctx.travel ? ctx.travel.trips.map((t) => ({ city: t.city, depart: t.departDate, return: t.returnDate, lodging: t.lodging })) : [],
+      trips: ctx.travel ? ctx.travel.trips.map((t) => ({ city: t.city, depart: t.departKnown === false ? null : t.departDate, return: t.open ? null : t.returnDate, lodging: t.lodging })) : [],
     },
     current: { temp: r1(m.current.temp), feels: r1(m.current.feels), sky: skyWord(m.current.code ?? 0, m.current.isDay ?? 1).word, wind: r1(m.current.wind), humidity: m.current.humidity },
     today: {
@@ -229,15 +225,11 @@ export async function writeWithClaude({ apiKey, model = DEFAULT_MODEL, facts, sd
 export function mergeWritten(onDevice, ai) {
   if (!ai || typeof ai !== 'object') return onDevice;
   const pick = (k) => (typeof ai[k] === 'string' && ai[k].trim() ? ai[k].trim() : onDevice[k]);
-  const dayMap = new Map((Array.isArray(ai.day_notes) ? ai.day_notes : []).filter((x) => x && x.date && typeof x.note === 'string').map((x) => [x.date, x.note]));
-  const evMap = new Map((Array.isArray(ai.event_notes) ? ai.event_notes : []).filter((x) => x && x.id && typeof x.note === 'string').map((x) => [x.id, x.note]));
   return {
     ...onDevice,
     condition: pick('condition'), headline_lead: pick('headline_lead'), headline_accent: pick('headline_accent'),
     narrative: pick('narrative'), umbrella: pick('umbrella'), wear: pick('wear'), best_window: pick('best_window'),
     // only when there is Oura data to talk about; otherwise the field stays empty whatever the model said
     body_note: onDevice.body_note ? pick('body_note') : '',
-    day_notes: onDevice.day_notes.map((n) => ({ date: n.date, note: dayMap.get(n.date) || n.note })),
-    event_notes: onDevice.event_notes.map((n) => ({ id: n.id, note: evMap.get(n.id) || n.note })),
   };
 }

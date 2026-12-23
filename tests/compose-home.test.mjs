@@ -39,46 +39,37 @@ const MEALS = {
 };
 const SUMMARY = { v: 1, app: 'rack-session-timer', updatedAt: '2026-11-20T19:00:00.000Z', date: '2026-11-20', week: { n: 3, of: 6 }, next: { full: { day: 'B', label: 'Day B', title: '', min: 24, lift: null } }, recent: [], moveUp: [] };
 
-test('composeHome: morning chips, rundown, birthdays, dinner, workout, fine print', () => {
-  const v = composeHome(ctxAt('2026-11-21T06:40'), { target: '2026-11-21', today: '2026-11-21', evening: false, settings: SETTINGS, bridge: BRIDGE, meals: MEALS, summary: SUMMARY });
+test('composeHome: the morning: rundown, birthdays, dinner, workout, yard, power, dust, fine print', () => {
+  const v = composeHome(ctxAt('2026-11-21T06:40'), { target: '2026-11-21', today: '2026-11-21', settings: SETTINGS, bridge: BRIDGE, meals: MEALS, summary: SUMMARY });
   assert.equal(v.rundown.note, 'a calm saturday.');
   assert.deepEqual(v.birthdays, ["pat's birthday tomorrow · turning 60"]);
   assert.equal(v.dinner.meals.dinner.name, 'Chicken Fried Rice');
   assert.equal(v.workout.state, 'propose');
   assert.equal(v.workout.version, 'full');
-  const keys = v.chipsToday.map((c) => c.key);
-  assert.ok(keys.includes('train'), 'train chip');
-  assert.ok(keys.includes('power'), 'power peak (november enabled in this test)');
-  assert.ok(keys.includes('water'), 'saturday is a watering day');
-  assert.ok(keys.includes('dust'), 'pm10 182');
-  assert.ok(keys.includes('chore:f'), 'ac filter due');
-  assert.ok(!keys.includes('chore:t'), 'bins only show the night before');
-  assert.equal(v.chipsToday.find((c) => c.key === 'train').after, 'leave');
-  assert.deepEqual(v.chipsTomorrow, [], 'no evening chips in the morning');
+  assert.ok(v.power, 'power peak (november enabled in this test)');
+  assert.ok(v.yard, 'saturday is a watering day');
+  assert.match(v.dust, /^dusty air/);
+  assert.equal(v.away, false);
   assert.equal(v.fine.dusty, true);
   assert.equal(v.fine.waterNote.date, '2026-11-21');
 });
 
-test('composeHome: tomorrow\'s chips in the evening (thaw, bins, birthday), switches off, no data', () => {
-  const v = composeHome(ctxAt('2026-11-21T19:30'), { target: '2026-11-22', today: '2026-11-21', evening: true, settings: SETTINGS, bridge: BRIDGE, meals: MEALS, summary: SUMMARY });
-  const t = Object.fromEntries(v.chipsTomorrow.map((c) => [c.key, c.text]));
-  assert.equal(t.thaw, "thaw: move the ground beef to the fridge for tomorrow's beef & broccoli bowls");
-  assert.match(t['chore:bins'], /^trash out tonight/);
-  assert.equal(t.bday, "tomorrow is pat's birthday");
-  assert.ok(t.train, 'tomorrow\'s workout');
-  assert.ok(t.water, 'sunday is a watering day too');
-  assert.equal(v.dinner.meals.dinner.name, 'Beef & Broccoli Bowls', 'your day shows tomorrow\'s meals');
+test('composeHome: tomorrow in the evening (thaw, dinner), switches off, no data', () => {
+  const v = composeHome(ctxAt('2026-11-21T19:30'), { target: '2026-11-22', today: '2026-11-21', settings: SETTINGS, bridge: BRIDGE, meals: MEALS, summary: SUMMARY });
+  assert.equal(v.thaw, "thaw: move the ground beef to the fridge for tomorrow's beef & broccoli bowls");
+  assert.equal(v.dinner.meals.dinner.name, 'Beef & Broccoli Bowls');
   assert.equal(v.dinner.eatBy, '');
+  assert.ok(v.yard, 'sunday is a watering day too');
   const off = composeHome(ctxAt('2026-11-21T06:40'), {
-    target: '2026-11-21', today: '2026-11-21', evening: false, bridge: BRIDGE, meals: MEALS, summary: SUMMARY,
+    target: '2026-11-21', today: '2026-11-21', bridge: BRIDGE, meals: MEALS, summary: SUMMARY,
     settings: { ...SETTINGS, show: { rundown: false, birthdays: false, dinner: false, workout: false, kidTips: false, radar: false, dust: false } },
   });
   assert.equal(off.rundown, null);
   assert.deepEqual(off.birthdays, []);
   assert.equal(off.dinner, null);
   assert.equal(off.workout, null);
-  assert.ok(!off.chipsToday.some((c) => c.key === 'dust' || c.key === 'train'));
-  const bare = composeHome(ctxAt('2026-11-21T06:40'), { target: '2026-11-21', today: '2026-11-21', evening: false, settings: { show: SHOW }, bridge: null, meals: null, summary: null });
+  assert.equal(off.dust, '');
+  const bare = composeHome(ctxAt('2026-11-21T06:40'), { target: '2026-11-21', today: '2026-11-21', settings: { show: SHOW }, bridge: null, meals: null, summary: null });
   assert.equal(bare.rundown, null);
   assert.equal(bare.dinner, null);
   assert.equal(bare.workout.day, null, 'no timer summary: a generic proposal');

@@ -3,9 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { manualTrip, withManualTrip, buildResult } from '../js/travel.js';
 import {
-  prepTrip, bridgeTrip, packingList, mergePacking, parseChecklist, checklistItems, setCheck, checksKey, findConflicts, tripSub, DEFAULT_CHECKLIST,
+  prepTrip, bridgeTrip, packingList, mergePacking, parseChecklist, checklistItems, setCheck, checksKey, findConflicts, DEFAULT_CHECKLIST,
 } from '../js/tripprep.js';
-import { fmtDateRange, addMinutes } from '../js/time.js';
+import { addMinutes } from '../js/time.js';
 import { localizeEvents, normalizeEvents } from '../js/calendar.js';
 
 const HOME = { lat: 40.01, lon: -105.27, name: 'Boulder' }; // fictional home
@@ -20,7 +20,7 @@ test('addMinutes does wall-clock math across days', () => {
 
 test('manualTrip validates and uses the detected-trip id format', () => {
   const t = manualTrip(M);
-  assert.deepEqual(t, { id: 'seattle|2027-03-07', city: 'Seattle', region: 'Washington', lat: 47.61, lon: -122.33, departDate: '2027-03-07', returnDate: '2027-03-11', lodging: true, manual: true });
+  assert.deepEqual(t, { id: 'seattle|2027-03-07', city: 'Seattle', region: 'Washington', lat: 47.61, lon: -122.33, departDate: '2027-03-07', returnDate: '2027-03-11', lodging: true, outAt: null, homeAt: null, source: 'manual', manual: true });
   assert.equal(manualTrip({ ...M, returnDate: '2027-03-06' }), null, 'back before leaving');
   assert.equal(manualTrip({ ...M, departDate: '' }), null);
   assert.equal(manualTrip({ ...M, lat: NaN }), null);
@@ -56,7 +56,6 @@ test('prep window: 3 days before departure through departure day, overnight trip
   assert.equal(prepTrip(travel, '2027-03-08'), null, 'not once you are there');
   assert.equal(prepTrip(withManualTrip(null, { ...M, returnDate: '2027-03-07' }), '2027-03-06'), null, 'day trips need no prep');
   assert.equal(prepTrip(null, '2027-03-06'), null);
-  assert.equal(tripSub(prepTrip(travel, '2027-03-06'), fmtDateRange), 'seattle · mar 7–11');
 });
 
 test('bridgeTrip asks for the drive only within 2 days of departure', () => {

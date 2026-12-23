@@ -1,0 +1,84 @@
+/* Styles for the settings page only: what the kit and styles.css don't have. :where() keeps the general ones off the other
+   pages without making them any stronger. */
+#page-settings .menu-col, #page-settings .sec-col { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+#page-settings [data-live] { display: contents; }
+:where(#page-settings) .group { font-weight: 400; }
+:where(#page-settings) .card p + p, :where(#page-settings) .card p + .acts, :where(#page-settings) .card p + .steps, :where(#page-settings) .card .steps + .acts, :where(#page-settings) .card .say + .acts { margin-top: 14px; }
+:where(#page-settings) .card .way b { font-weight: 500; }
+:where(#page-settings) .card p a:not(.btn), :where(#page-settings) .note a, :where(#page-settings) .steps a:not(.btn) { color: var(--accent-text); }
+:where(#page-settings) .card .lbl:first-child, :where(#page-settings) .card .lbl.first { margin-top: 0; }
+:where(#page-settings) .card .note { margin-top: 10px; }
+:where(#page-settings) .card .note.under { margin: 0 0 8px; }
+:where(#page-settings) .card .say:empty { display: none; }
+:where(#page-settings) .card.list > .note { padding-bottom: 10px; }
+:where(#page-settings) .card.list > p.li { margin: 0; }
+:where(#page-settings) .err, :where(#page-settings) .card .note.err { color: var(--accent-text); }
+
+.acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.inline { display: flex; gap: 10px; } .inline > input { flex: 1; min-width: 0; }
+.pair { display: flex; flex-wrap: wrap; gap: 0 10px; } .pair > div { flex: 1 1 130px; min-width: 0; }
+.copy-out { margin-top: 10px; min-height: 96px; font-size: 13px; word-break: break-all; }
+textarea { resize: vertical; }
+input:disabled, button:disabled { opacity: .5; cursor: default; }
+
+/* steps */
+.steps { list-style: decimal; padding-left: 20px; } .steps li + li { margin-top: 8px; }
+.steps .acts { margin-top: 8px; }
+.steps.plain { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; } .steps.plain li { margin: 0; }
+
+/* segmented choices are radios */
+.choice { border: 0; margin: 14px 0 0; padding: 0; min-width: 0; } .choice:first-child { margin-top: 0; }
+.choice legend { margin: 0 0 6px; padding: 0; }
+.seg > label { cursor: pointer; padding: 0 6px; }
+.seg > label:has(input:checked) { font-weight: 500; }
+.seg > label:has(input:focus-visible), .pill:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* day and month choices */
+.pills { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 4px; margin-top: 10px; }
+.pill { display: grid; place-items: center; min-height: 44px; border-radius: 22px; background: var(--bg); color: var(--muted); font-size: 14px; cursor: pointer; }
+.pill:has(input:checked) { background: var(--accent-soft); color: var(--accent-text); }
+.win + .win { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 4px; }
+
+/* folds and rows that open */
+.fold-head { text-align: left; }
+.fold-head > .turn { margin-left: auto; } .li[aria-expanded="true"] > .turn { transform: rotate(180deg); }
+.fold-body { padding: 4px 0 14px; }
+.fold-body .fold-head { border-top: 1px solid var(--line); margin-top: 14px; }
+.item + .item { border-top: 1px solid var(--line); }
+.item-top { display: flex; align-items: center; gap: 12px; }
+.item-top > .li { flex: 1; min-width: 0; text-align: left; flex-wrap: wrap; row-gap: 0; padding-block: 6px; }
+.item-name { min-width: 0; overflow-wrap: anywhere; }
+.item .edit { margin-left: auto; font-size: 14px; color: var(--accent-text); }
+.item-top .switch { flex: none; min-width: 46px; justify-content: flex-end; }
+:where(#page-settings) .li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+:where(#page-settings) .li > button.v { flex: none; color: var(--accent-text); }
+:where(#page-settings) .li .v { padding-left: 4px; }
+.who.t-sage { --dot: #8fc08a; } .who.t-sky { --dot: #7aa7e0; } .who.t-plum { --dot: #b48ac4; } .who.t-gold { --dot: #d6b35e; } .who.t-clay { --dot: var(--accent); }
+
+/* city search */
+.city-picker .results:not(:empty) { margin-top: 6px; }
+.city-picker .results button { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; width: 100%; min-height: 44px; padding: 10px 2px; text-align: left; border-bottom: 1px solid var(--line); }
+.city-picker .r-region { font-size: 14px; color: var(--muted); }
+.city-picker .loc-btn { margin-top: 10px; }
+.city-picker .msg { font-size: 14px; color: var(--muted); margin-top: 8px; } .city-picker .msg:empty { display: none; }
+
+.qr-box { max-width: 300px; margin: 14px auto 0; } .qr-box svg { display: block; width: 100%; height: auto; border-radius: 12px; }
+.confirm-list { list-style: disc; padding-left: 20px; overflow-wrap: anywhere; }
+.confirm .acts { margin-top: 8px; }
+
+@media (min-width: 960px) {
+  #page-settings .menu-col, #page-settings .sec-col { gap: 16px; }
+  .top.sub-page [data-action="back"] { display: none; }
+}
+:where(#page-settings) .card p:has(> .text-btn) { margin-top: 2px; }
+legend.lbl, p.lbl { font-size: 14px; color: var(--muted); }
+:where(#page-settings) .card p + .city-picker { margin-top: 12px; }
+.pair .lbl:first-child { margin-top: 14px; }
+:where(#page-settings) .li .note { margin: 0; }
+#page-settings .switch > span { padding-block: 4px; }
+[data-live] + .city-picker { margin-top: 12px; }
+/* the arrow lines up with the cards; a switch on top of a card sits as high as one in a list */
+.top.sub-page [data-action="back"] { margin-left: -14px; }
+:where(#page-settings) .card:not(.list) > .switch:first-child { margin-top: -12px; }
+:where(#page-settings) .card:not(.list) > .switch:first-child:last-child, :where(#page-settings) .card:not(.list) > .switch:first-child:has(+ [hidden]:last-child) { margin-bottom: -12px; }
+:where(#page-settings) .card.list > .lbl:first-child { padding-top: 12px; }

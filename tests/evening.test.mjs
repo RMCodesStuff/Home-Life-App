@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { normalize } from '../js/weather.js';
-import { eveningOn, eveningStart, tomorrowEdition, firstUp, tonightLow, dayCondition, modelAt } from '../js/evening.js';
+import { eveningOn, eveningStart, tomorrowEdition, dayCondition, modelAt } from '../js/evening.js';
 import { composeTrip } from '../js/compose.js';
 import { withManualTrip, manualTrip } from '../js/travel.js';
 import { yourDay } from '../js/calendar.js';
@@ -40,7 +40,7 @@ test('eveningOn: from the start time to midnight, only when enabled', () => {
   assert.equal(eveningStart({ start: '21:30' }), '21:30');
 });
 
-test("tomorrow's edition: high, condition, headline, a narrative that starts at 7am, and chips", () => {
+test("tomorrow's edition: high, condition, headline, a narrative that starts at 7am, and what to bring", () => {
   const ctx = ctxAt('2026-11-21T19:30', { events: [ev({ travel: { minutes: 22, leaveBy: '2026-11-22T07:33' } })] });
   const t = tomorrowEdition(ctx);
   assert.equal(t.date, '2026-11-22');
@@ -51,10 +51,9 @@ test("tomorrow's edition: high, condition, headline, a narrative that starts at 
   assert.ok(t.headline_accent.length > 3);
   assert.match(t.narrative, /^starts around \d+ & [a-z ]+ at 7(, feels \d+)?\./);
   assert.match(t.narrative, /\*.+\.\*$/, 'ends with the italic outlook');
-  assert.deepEqual(t.chips.map((c) => c.key), ['first', 'wear', 'tonight']);
-  assert.equal(t.chips[0].text, '8am church service · leave 7:33');
-  assert.match(t.chips[1].text, /church service/, 'wear is tied to the first morning event');
-  assert.match(t.chips[2].text, /^low \d+ & [a-z ]+$/);
+  assert.match(t.wear, /church service/, 'wear is tied to the first morning event');
+  assert.equal(t.dow, 'sunday');
+  assert.ok(t.best_window && t.umbrella);
   assert.equal(tomorrowEdition(ctxAt('2026-11-30T19:30')), null, 'tomorrow beyond the forecast');
 });
 
@@ -66,30 +65,15 @@ test("tomorrow's edition uses the trip forecast when you wake up away, and adds 
   assert.equal(t.away, true);
   assert.equal(t.high, 71);
   assert.equal(t.model, coast);
-  // you sleep tonight where you wake up: the coast's coldest hour, read on the coast's clock (an hour behind)
-  const coastNight = coast.hours.filter((h) => h.time >= '2026-11-21T18:00' && h.time < '2026-11-22T08:00');
-  const coldest = Math.round(Math.min(...coastNight.map((h) => h.temp)));
-  assert.match(t.chips.find((c) => c.key === 'tonight').text, new RegExp(`^low ${coldest} & `));
-  assert.match(tonightLow(ctxAt('2026-11-21T19:30'), coast), new RegExp(`^low ${coldest} & `));
   const wet = clone(raw);
   wet.daily.precipitation_probability_max[2] = 70;
   wet.hourly.time.forEach((x, i) => { if (x.startsWith('2026-11-22T1')) wet.hourly.precipitation_probability[i] = 70; });
   const wm = normalize(wet, { name: 'Fictionville' }, 'imperial', {});
   const tw = tomorrowEdition({ ...ctxAt('2026-11-21T19:30'), model: at(wm, '2026-11-21T19:30'), homeModel: at(wm, '2026-11-21T19:30') });
-  const u = tw.chips.find((c) => c.key === 'umbrella');
-  assert.ok(u, 'umbrella chip');
-  assert.match(u.text, /^yes, 70% from 10am$/);
+  assert.match(tw.umbrella, /^yes, 70% /);
 });
 
-test('firstUp, tonightLow, dayCondition', () => {
-  assert.equal(firstUp([ev({})], '2026-11-22'), '8am church service');
-  assert.equal(firstUp([ev({ ls: '2026-11-22T13:00', travel: { minutes: 30, leaveBy: '2026-11-22T12:30' } })], '2026-11-22'), '1pm church service · leave 12:30');
-  assert.equal(firstUp([ev({ ls: '2026-11-22T12:15', travel: { minutes: 30, leaveBy: '2026-11-22T11:45' } })], '2026-11-22'), '12:15pm church service · leave 11:45am');
-  assert.equal(firstUp([ev({ allDay: true })], '2026-11-22'), '');
-  assert.equal(firstUp([], '2026-11-22'), '');
-  const later = ev({ id: 'b', title: 'Brunch', ls: '2026-11-22T11:00' });
-  assert.equal(firstUp([later, ev({})], '2026-11-22'), '8am church service', 'earliest first');
-  assert.match(tonightLow(ctxAt('2026-11-21T19:30')), /^low \d+ & (clear|mostly clear|partly cloudy|overcast|[a-z ]+)$/);
+test('dayCondition', () => {
   assert.match(dayCondition(home, '2026-11-22', 'imperial'), /^mostly clear & /);
   assert.equal(dayCondition(home, '2027-01-01', 'imperial'), '');
 });
@@ -131,7 +115,6 @@ test('composeTrip: trip prep with packing from the trip forecast and ticks', () 
   const v = scene();
   assert.deepEqual(v.park, []);
   assert.equal(v.prep.trip.id, TRIP_ID);
-  assert.equal(v.prep.sub, 'seattle · nov 22–26');
   assert.equal(v.prep.departsIn, 1);
   assert.equal(v.prep.drive, '', 'no bridge: no drive line');
   assert.equal(v.prep.needsUpdate, false);
