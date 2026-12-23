@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { autoLabel, calendarNames, calendarList, tagMap, filterEvents, isWorkCalendar, TAG_COLORS } from '../js/calendars.js';
 import {
   windowText, powerPeakChip, wateringDay, wateringAdvice, dustChip, dustHigh, radarWanted, tileGrid, latestRadar, osmTile, radarTile,
-  holidays, isPickup, daysUntilDue, choreChips, kidTips, CHORE_PRESETS,
+  holidays, isPickup, daysUntilDue, choreRows, kidTips, CHORE_PRESETS,
 } from '../js/phoenix.js';
 
 // ---------------------------------------------------------------- calendars
@@ -146,27 +146,28 @@ test('holidays and pickup delays', () => {
   assert.equal(isPickup({ ...rec, rule: { type: 'weeks', n: 2, start: null } }, '2026-11-12'), false);
 });
 
-test('chore chips: out tonight (with gusts), due today, overdue', () => {
+test('chore rows: bins the day before and pickup morning, tasks while due, ticks', () => {
   const trash = { id: 't', name: 'trash', kind: 'bin', rule: { type: 'weekly', day: 4 }, holiday: true };
+  const rec = { id: 'r', name: 'recycling', kind: 'bin', rule: { type: 'weekly', day: 4 }, holiday: true };
   const filter = { id: 'f', name: 'ac filter', kind: 'task', rule: { type: 'days', n: 30 }, last: '2026-10-19' };
   const water = { id: 'w', name: 'water the citrus', kind: 'task', rule: { type: 'weekly', day: 4 } };
-  const calm = mdl([], [{ time: '2026-11-18T21:00', gust: 12 }]);
-  assert.deepEqual(choreChips({ chores: [trash, filter, water], today: '2026-11-18', evening: true, morning: false, tonightModel: calm }).map((c) => [c.label, c.text]), [['bins', 'trash out tonight'], ['tomorrow', 'water the citrus tomorrow']]);
-  const rec = { id: 'r', name: 'recycling', kind: 'bin', rule: { type: 'weekly', day: 4 }, holiday: true };
-  const both = choreChips({ chores: [trash, rec], today: '2026-11-18', evening: true, morning: false, tonightModel: mdl([], [{ time: '2026-11-18T22:00', gust: 31 }]) });
-  assert.deepEqual(both.map((c) => c.text), ['trash and recycling out tonight, gusts to 31, weigh the lids'], 'one chip for all the bins');
-  const windy = mdl([], [{ time: '2026-11-18T22:00', gust: 28.4 }, { time: '2026-11-19T03:00', gust: 20 }]);
-  assert.equal(choreChips({ chores: [trash], today: '2026-11-18', evening: true, tonightModel: windy })[0].text, 'trash out tonight, gusts to 28, weigh the lid');
-  assert.equal(choreChips({ chores: [trash], today: '2026-11-18', evening: true, tonightModel: windy, units: 'metric' })[0].text, 'trash out tonight', '28 km/h is under 25 mph');
-  assert.deepEqual(choreChips({ chores: [trash], today: '2026-11-25', evening: true }), [], 'no pickup on thanksgiving');
-  assert.equal(choreChips({ chores: [trash], today: '2026-11-26', evening: true })[0].text, 'trash out tonight', 'the delayed pickup');
+  const say = (o) => choreRows(o).map((c) => [c.label, c.text]);
+  assert.deepEqual(say({ chores: [trash, water], today: '2026-11-18' }), [['trash', 'goes out tonight']]);
+  assert.deepEqual(say({ chores: [trash, rec], today: '2026-11-18', tonightModel: mdl([], [{ time: '2026-11-18T22:00', gust: 31 }]) }), [['bins', 'trash and recycling go out tonight, gusts to 31, weigh the lids']]);
+  assert.deepEqual(say({ chores: [trash], today: '2026-11-19', hour: 8 }), [['trash', 'pickup is today']]);
+  assert.deepEqual(say({ chores: [trash], today: '2026-11-19', hour: 9 }), []);
+  assert.deepEqual(say({ chores: [trash], today: '2026-11-19', hour: 8, done: { 'bins:2026-11-19': { date: '2026-11-18' } } }), [], 'ticked the night before');
+  assert.equal(choreRows({ chores: [trash], today: '2026-11-18', done: { 'bins:2026-11-19': { date: '2026-11-18' } } })[0].done, true, 'stays, ticked, the same day');
+  assert.deepEqual(say({ chores: [trash], today: '2026-11-25' }), [], 'no pickup on thanksgiving');
+  assert.deepEqual(say({ chores: [water], today: '2026-11-19' }), [['water the citrus', 'due today']]);
   assert.equal(daysUntilDue(filter, '2026-11-18'), 0);
-  assert.deepEqual(choreChips({ chores: [filter], today: '2026-11-18', evening: false }).map((c) => c.text), ['ac filter due today']);
-  assert.deepEqual(choreChips({ chores: [filter], today: '2026-11-21', evening: false }).map((c) => c.text), ['ac filter overdue, 3 days']);
-  assert.deepEqual(choreChips({ chores: [filter], today: '2026-11-19', evening: false }).map((c) => c.text), ['ac filter overdue, 1 day']);
-  assert.deepEqual(choreChips({ chores: [{ ...filter, last: '2026-11-10' }], today: '2026-11-18', evening: false }), []);
-  assert.equal(daysUntilDue(trash, '2026-11-18'), null);
-  assert.deepEqual(choreChips({ chores: null, today: '2026-11-18', evening: true }), []);
+  assert.deepEqual(say({ chores: [filter], today: '2026-11-18' }), [['ac filter', 'due today']]);
+  assert.deepEqual(say({ chores: [filter], today: '2026-11-21' }), [['ac filter', '3 days overdue']]);
+  assert.deepEqual(say({ chores: [filter], today: '2026-11-19' }), [['ac filter', '1 day overdue']]);
+  const ticked = { ...filter, last: '2026-11-18' }; // a tick moves `last` to today
+  assert.deepEqual(say({ chores: [ticked], today: '2026-11-18' }), []);
+  assert.deepEqual(say({ chores: [ticked], today: '2026-11-18', done: { 'task:f': { date: '2026-11-18', label: 'ac filter', text: 'due today' } } }), [['ac filter', 'due today']]);
+  assert.deepEqual(say({ chores: null, today: '2026-11-18' }), []);
   assert.deepEqual(CHORE_PRESETS.map((p) => p.key), ['trash', 'recycling', 'filter', 'pest']);
 });
 

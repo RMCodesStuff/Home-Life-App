@@ -16,6 +16,9 @@ export function fmtMoney(n) {
   return `${n < 0 ? '-' : ''}$${int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${dec}`;
 }
 
+/** The rundown card leaves off ".00". */
+const dollars = (n) => fmtMoney(n).replace(/\.00$/, '');
+
 /** Only Spotify links open from the rundown. */
 export function safeSpotify(u) {
   const s = String(u || '').trim();
@@ -74,20 +77,19 @@ export function rundownView(b, today) {
   const d = b.data;
   const stale = b.forDate < today;
   const clock = runClock(d.generatedAt);
-  const sub = [clock ? `from claude at ${clock}` : 'from claude', stale ? 'from yesterday' : ''].filter(Boolean).join(' · ');
   const m = d.money;
   const money = m && (m.line || m.billsDue.length || m.budget || m.overBudget.length || m.notable.length) ? {
     line: m.line,
-    bills: m.billsDue.map((x) => ({ text: [x.name.toLowerCase(), fmtMoney(x.amount), x.date ? dowShort(x.date) : ''].filter(Boolean).join(' · ') })),
+    bills: m.billsDue.map((x) => ({ text: [x.name.toLowerCase(), dollars(x.amount), x.date ? dowLong(x.date) : ''].filter(Boolean).join(' · ') })),
     budget: m.budget ? budgetPace(m.budget) : null,
-    over: m.overBudget.map((x) => `${x.category.toLowerCase()} · ${fmtMoney(x.spent)} of ${fmtMoney(x.budgeted)}`),
-    notable: m.notable.map((x) => [x.merchant.toLowerCase(), fmtMoney(x.amount), x.date ? dowShort(x.date) : ''].filter(Boolean).join(' · ')),
+    over: m.overBudget.map((x) => `${x.category.toLowerCase()} · ${dollars(x.spent)} of ${dollars(x.budgeted)}`),
+    notable: m.notable.map((x) => [x.merchant.toLowerCase(), dollars(x.amount), x.date ? dowLong(x.date) : ''].filter(Boolean).join(' · ')),
   } : null;
   const f = d.fantasy;
   const fantasy = f && (f.gameDay || f.waivers.length) ? { line: f.line, alerts: f.alerts, swaps: f.swaps, waivers: f.waivers } : null;
   const playlist = d.playlist ? { name: d.playlist.name, why: d.playlist.why, url: d.playlist.url } : null;
   if (!d.note && !money && !fantasy && !playlist) return null;
-  return { sub, stale, clock, note: d.note, money, fantasy, playlist };
+  return { stale, clock, forDate: b.forDate, note: d.note, money, fantasy, playlist };
 }
 
 /** Budget pace: how much of the budget is spent vs how far through the month. */
@@ -103,7 +105,7 @@ export function budgetPace(b) {
     fill: Math.max(0, Math.min(1, spent)),
     marker: month,
     status,
-    text: `${fmtMoney(b.spent)} of ${fmtMoney(b.budgeted)}${month != null ? ` · ${Math.round(month * 100)}% through the month` : ''}`,
+    text: `${dollars(b.spent)} of ${dollars(b.budgeted)}${month != null ? ` · ${Math.round(month * 100)}% through the month` : ''}`,
   };
 }
 
@@ -124,24 +126,20 @@ export function normalizeBirthdays(x) {
 const firstName = (name) => String(name).trim().split(/\s+/)[0].toLowerCase();
 const possessive = (n) => `${n}'s`;
 
-/** Gift rows for Your day: within `within` days of `today` (recomputed from the date), soonest first. */
-export function birthdayLines(b, today, within = 14) {
+/**
+ * Gift rows for Your day: within `within` days of `today` (recomputed from the date), soonest first.
+ * `shown` is the day the card is about: on tomorrow's card that day needs no word, and later days go by name.
+ */
+export function birthdayLines(b, today, within = 14, shown = today) {
   if (!b || !b.ok || !today) return [];
   return b.upcoming.map((p) => ({ p, days: diffDays(p.date, today) })).filter((x) => x.days >= 0 && x.days <= within)
     .sort((a, b2) => a.days - b2.days || a.p.name.localeCompare(b2.p.name))
     .map(({ p, days }) => {
       const who = possessive(firstName(p.name));
       const turning = p.turning ? ` · turning ${p.turning}` : '';
+      if (shown > today && p.date >= shown) return { date: p.date, days, text: `${who} birthday${p.date === shown ? '' : ` ${dowLong(p.date)}`}${turning}` };
       if (days === 0) return { date: p.date, days, text: `today: ${who} birthday${turning}` };
       const when = days === 1 ? 'tomorrow' : days <= 6 ? dowLong(p.date) : `${dowShort(p.date)}, ${fmtMonthDay(p.date)}`;
       return { date: p.date, days, text: `${who} birthday ${when}${turning}` };
     });
-}
-
-/** Evening chip: "tomorrow is pat's birthday" ('' when nobody). */
-export function birthdayTomorrow(b, today) {
-  if (!b || !b.ok || !today) return '';
-  const names = b.upcoming.filter((p) => p.date === addDays(today, 1)).map((p) => possessive(firstName(p.name)));
-  if (!names.length) return '';
-  return `tomorrow is ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`} birthday`;
 }

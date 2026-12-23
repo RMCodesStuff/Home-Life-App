@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0e0c0b">
+  <meta name="theme-color" content="#0e0c0b" media="(prefers-color-scheme: dark)" data-scheme="dark">
+  <meta name="theme-color" content="#efe9e3" media="(prefers-color-scheme: light)" data-scheme="light">
   <meta name="description" content="A morning weather report that preps you for your day.">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -17,6 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;0,6..72,500;1,6..72,300;1,6..72,400;1,6..72,500&display=swap">
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./settings.css">
   <script>
     // Apply a saved theme before first paint so there is no flash.
     try {
@@ -27,23 +29,34 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <main class="layout">
-    <div class="col col-a">
-      <section id="hero" class="card hero" aria-label="today"></section>
-      <section id="plan" class="card plan" aria-label="trip plan" hidden></section>
-      <section id="verse" class="card verse" aria-label="today's verse" hidden></section>
-      <section id="setup" class="card setup" aria-label="finish setting up" hidden></section>
-      <section id="install" class="card install" aria-label="install home life" hidden></section>
-      <section id="rundown" class="card rundown" aria-label="the rundown" hidden></section>
-      <section id="fine" class="card fine" aria-label="the fine print" hidden></section>
+  <header id="top" class="top"></header>
+  <main>
+    <div id="page-today" class="page">
+      <div class="cols">
+        <div>
+          <div id="evening" hidden></div>
+          <section id="now" class="card" aria-label="weather" hidden></section>
+          <section id="plan" class="card" aria-label="trip plan" hidden></section>
+          <div id="trip" class="flat" hidden></div>
+          <section id="day" class="card" aria-label="your day" hidden></section>
+        </div>
+        <div>
+          <section id="rundown" class="card" aria-label="the rundown" hidden></section>
+          <section id="verse" class="verse" aria-label="today's verse" hidden></section>
+        </div>
+      </div>
+      <p id="foot" class="foot" hidden></p>
     </div>
-    <div class="col col-b">
-      <section id="hourly" class="card hourly" aria-label="hour by hour and your day" hidden></section>
-      <section id="week" class="card week" aria-label="the week" hidden></section>
+    <div id="page-week" class="page" hidden>
+      <p id="soon" class="note" hidden></p>
+      <div class="cols wide-left">
+        <div><section id="week" class="card" aria-label="ten days" hidden></section></div>
+        <div><section id="fine" class="card list" aria-label="sun, air and wind" hidden></section></div>
+      </div>
     </div>
+    <div id="page-settings" class="page" hidden></div>
   </main>
-  <nav id="jumpbar" class="jumpbar" aria-label="sections" hidden></nav>
-  <dialog id="settings" class="sheet" aria-labelledby="settings-title"></dialog>
+  <nav id="tabs" class="tabs" aria-label="pages"></nav>
   <dialog id="plan-sheet" class="sheet" aria-labelledby="plan-sheet-title"></dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <noscript><p class="noscript">Home Life needs JavaScript to read the sky.</p></noscript>

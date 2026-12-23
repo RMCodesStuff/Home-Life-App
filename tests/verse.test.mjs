@@ -7,10 +7,10 @@ import {
   slotOf, easterSunday, thanksgiving, specialKeyFor, verseFor, bibleAppUrl, gatewayUrl, readLink, bookCode,
   shareText, spokenVerse, normalizeVerseSettings, cleanTranslation, TRANSLATIONS,
 } from '../js/verse.js';
-import { verseCardHTML, installCardWanted, dismissedRecently, INSTALL_DISMISS_MS } from '../js/versecard.js';
+import { verseCardHTML } from '../js/versecard.js';
 import { normalizeSettings, DEFAULT_SETTINGS } from '../js/store.js';
 import { sanitizePortable, pickPortable, applySetup } from '../js/devicesetup.js';
-import { sectionSummaries, SECTION_ORDER } from '../js/settings.js';
+import { menuGroups } from '../js/settings.js';
 
 const REF_RE = /^(?:[123] )?[A-Z][A-Za-z]+(?: of [A-Z][a-z]+)? \d{1,3}:\d{1,3}(?:–\d{1,3})?$/;
 
@@ -136,48 +136,34 @@ test('verse settings: defaults, cleaning, store and setup link', () => {
   assert.deepEqual(applySetup(normalizeSettings({ verse: { translation: 'KJV' } }), {}).verse, DEFAULT_SETTINGS.verse);
 });
 
-test('settings summary and place in the order', () => {
+test('settings menu: the verse row, after look', () => {
   const base = { home: null, calendar: { url: '' }, trip: {}, evening: {}, chores: [], ai: {}, theme: 'auto', units: 'imperial' };
-  assert.equal(sectionSummaries(base)['set-verse'], 'on · niv');
-  assert.equal(sectionSummaries({ ...base, verse: { enabled: true, translation: 'ESV' } })['set-verse'], 'on · esv');
-  assert.equal(sectionSummaries({ ...base, verse: { enabled: false, translation: 'ESV' } })['set-verse'], 'off');
-  assert.equal(SECTION_ORDER.indexOf('set-verse'), SECTION_ORDER.indexOf('set-plan') + 1);
+  const you = (s) => menuGroups(s)[0].items;
+  const value = (s) => you(s).find((i) => i.id === 'verse').value;
+  assert.equal(value(base), 'on · niv');
+  assert.equal(value({ ...base, verse: { enabled: true, translation: 'ESV' } }), 'on · esv');
+  assert.equal(value({ ...base, verse: { enabled: false, translation: 'ESV' } }), 'off');
+  assert.deepEqual(you(base).map((i) => i.id), ['home', 'look', 'verse', 'evening']);
 });
 
-test('verse card html: text, reference, links and the two actions', () => {
+test('verse block html: the words, the reference as the chapter link, and share', () => {
   const e = { ref: 'John 3:16', book: 'John', chapter: 3, verses: '16', text: 'For God so loved the world & gave.' };
   const html = verseCardHTML(e, { verse: { translation: 'ESV', opener: 'gateway' } });
-  assert.match(html, /today's verse/);
-  assert.match(html, /For God so loved the world &amp; gave\./);
-  assert.match(html, /John 3:16/);
+  assert.match(html, /“For God so loved the world &amp; gave\.”/);
+  assert.match(html, /john 3:16 · read the chapter/);
   assert.match(html, /href="https:\/\/www\.biblegateway\.com\/passage\/\?search=John%203%3A16&amp;version=ESV"/);
   assert.match(html, /target="_blank"/);
-  assert.match(html, /read in context/);
-  assert.match(html, /data-action="share-verse"/);
+  assert.match(html, /data-action="share-verse" aria-label="share the verse"/);
   assert.match(verseCardHTML(e, {}), /bible\.com\/bible\/111\/JHN\.3\.16\.NIV/);
 });
 
-test('install card rules', () => {
-  const ok = { standalone: false, hasHome: true, hasPrompt: true, dismissed: false };
-  assert.equal(installCardWanted(ok), true);
-  assert.equal(installCardWanted({ ...ok, standalone: true }), false);
-  assert.equal(installCardWanted({ ...ok, hasHome: false }), false);
-  assert.equal(installCardWanted({ ...ok, hasPrompt: false }), false);
-  assert.equal(installCardWanted({ ...ok, dismissed: true }), false);
-  const now = 1_700_000_000_000;
-  assert.equal(dismissedRecently(now - 29 * 86400000, now), true);
-  assert.equal(dismissedRecently(now - INSTALL_DISMISS_MS - 1, now), false);
-  assert.equal(dismissedRecently(NaN, now), false);
-  assert.equal(dismissedRecently(0, now), false);
-});
-
-test('manifest has the four shortcuts with real icons', async () => {
+test('manifest has the three shortcuts with real icons', async () => {
   const { existsSync } = await import('node:fs');
   const m = JSON.parse(readFileSync(new URL('../manifest.webmanifest', import.meta.url), 'utf8'));
-  assert.deepEqual(m.shortcuts.map((x) => x.url), ['./?jump=today', './?jump=plan', './?jump=day', './?open=settings']);
+  assert.deepEqual(m.shortcuts.map((x) => x.url), ['./?jump=today', './?jump=week', './?open=settings']);
   for (const sc of m.shortcuts) for (const ic of sc.icons) assert.ok(existsSync(new URL(`../${ic.src}`, import.meta.url)), ic.src);
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.match(sw, /home-life-v11/);
+  assert.match(sw, /home-life-v12/);
   for (const f of ['./js/verse.js', './js/verses.js', './js/versecard.js', './icons/shortcut-today.png']) assert.ok(sw.includes(`'${f}'`), f);
 });
 

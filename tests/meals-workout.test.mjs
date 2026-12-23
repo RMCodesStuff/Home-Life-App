@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { slotKey, recipeIdsFor, mealsForDay, slimRecipe, meatPhrase, mealNotes } from '../js/meals.js';
-import { normalizeSummary, pickSummary, freeGaps, proposeWorkout, bestWindow, trainChip, trainClock, workoutTitle, workoutDetail, windowLine } from '../js/workout.js';
+import { normalizeSummary, pickSummary, freeGaps, proposeWorkout, bestWindow, trainClock, workoutTitle, workoutDetail } from '../js/workout.js';
 import { mapFbError } from '../js/fb.js';
 import { FIREBASE, mealPlanPath, recipePath, rackUserPath, LINKS } from '../js/connections.js';
 
@@ -122,10 +122,9 @@ test('proposeWorkout: version by readiness, streak and work calendars; window an
   assert.equal(full.state, 'propose');
   assert.equal(full.version, 'full');
   assert.equal(workoutTitle(full), 'Full · Day B');
-  assert.equal(workoutDetail(full), 'romanian deadlift 135 lb · ~24 min · week 3 of 6');
+  assert.equal(workoutDetail(full), 'romanian deadlift 135 lb · week 3 of 6 · garage 60°', 'no minutes or window times: the row says them');
   assert.deepEqual(full.window, { start: `${TUE}T06:00`, end: `${TUE}T07:30`, temp: 60 });
-  assert.equal(windowLine(full), 'best window 6–7:30 · garage 60°');
-  assert.equal(trainChip(full), '6am · full b, 24 min');
+  assert.equal(workoutDetail({ ...full, why: ['garage 60° at 6'] }), 'romanian deadlift 135 lb · week 3 of 6', 'the why line already names the garage');
   assert.equal(full.link, 'https://rmcodesstuff.github.io/rack-session-timer/?ver=full&day=B&from=homelife');
   const low = proposeWorkout({ ...base, oura: { ok: true, readiness: { score: 62 } } });
   assert.equal(low.version, 'evening');

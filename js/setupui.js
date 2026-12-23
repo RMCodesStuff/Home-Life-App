@@ -1,24 +1,10 @@
-// "Other devices" settings section, the QR code, and the confirm sheet for an incoming setup link (#setup=…).
-import { buildSetupLink, parseSetupHash, applySetup, summarizeSetup, SETUP_PREFIX } from './devicesetup.js';
+// Settings → other devices, android widget and install, the QR code, and the confirm sheet for an incoming setup link.
+import { buildSetupLink, parseSetupHash, applySetup, summarizeSetup, encodePayload, SETUP_PREFIX } from './devicesetup.js';
+import { encodePlan, loadPlan } from './plan.js';
 import { esc } from './render.js';
+import { card, live, note, sayLine, sw, say, copyText, isAndroid } from './settings-base.js';
 
 export const QR_LIB_URL = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
-
-export function setupMarkup() {
-  return `
-    <section class="set-sec" id="set-devices" aria-labelledby="set-devices-h">
-      <h3 id="set-devices-h">Other devices</h3>
-      <p class="note tight">set up your phone, or someone else's in your home, in one step: open the link on the other device and it picks up your home, your google script and the rest of these settings.</p>
-      <label class="switch" for="setup-claude"><input type="checkbox" id="setup-claude"> include my claude api key</label>
-      <div class="set-row"><button class="btn btn-accent" type="button" id="setup-copy">copy setup link</button>
-        <button class="btn" type="button" id="setup-qr-btn">show QR code</button></div>
-      <p class="result" id="setup-result" role="status"></p>
-      <label for="setup-link" class="vh">setup link</label>
-      <textarea id="setup-link" readonly hidden></textarea>
-      <div class="qr-box" id="setup-qr" hidden></div>
-      <p class="note warn-note">this link carries your google script key and home: anyone who has it can read what your script returns. send it only to yourself or someone else in your home.</p>
-    </section>`;
-}
 
 // ---------- QR ----------
 let qrLoading = null;
@@ -50,52 +36,114 @@ export function qrSvg(qrcode, text) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="QR code for the setup link" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
-// ---------- settings section ----------
-const currentLink = (api, dialog) => buildSetupLink(location.origin + location.pathname, api.getSettings(), { includeClaudeKey: dialog.querySelector('#setup-claude').checked });
+// ---------- other devices ----------
+const currentLink = (c) => buildSetupLink(location.origin + location.pathname, c.api.getSettings(), { includeClaudeKey: !!c.memo.claude });
 
-export function wireSetup({ dialog, api }) {
-  const $ = (id) => dialog.querySelector(`#${id}`);
-  const say = (text, err = false) => { const o = $('setup-result'); o.textContent = text; o.classList.toggle('err', err); };
-  const refreshQr = () => { if (!$('setup-qr').hidden) renderQr(); };
-
-  async function renderQr() {
-    const box = $('setup-qr');
-    try {
-      const qrcode = await loadQr();
-      box.innerHTML = qrSvg(qrcode, currentLink(api, dialog));
-      box.hidden = false;
-      $('setup-qr-btn').textContent = 'hide QR code';
-    } catch (err) {
-      box.hidden = true; box.innerHTML = '';
-      $('setup-qr-btn').textContent = 'show QR code';
-      if (String(err && err.message).includes('overflow')) say("there's too much in your settings to fit in a QR code. use copy setup link instead.", true);
-      else { $('setup-qr-btn').hidden = true; say('', false); }
-    }
+async function paintQr(c) {
+  const box = c.root.querySelector('.qr-box');
+  const btn = c.root.querySelector('[data-act="qr"]');
+  if (!c.memo.qr) { box.hidden = true; box.innerHTML = ''; btn.textContent = 'show qr code'; return; }
+  try {
+    box.innerHTML = qrSvg(await loadQr(), currentLink(c));
+    box.hidden = false;
+    btn.textContent = 'hide qr code';
+  } catch (err) {
+    c.memo.qr = false; box.hidden = true; btn.textContent = 'show qr code';
+    if (String(err && err.message).includes('overflow')) say(c.root, 'link', "there's too much in your settings for a qr code. copy the setup link instead.", true);
+    else btn.hidden = true;
   }
-
-  $('setup-copy').addEventListener('click', async () => {
-    const link = currentLink(api, dialog);
-    const ta = $('setup-link');
-    $('setup-copy').dataset.link = link;
-    say('');
-    try {
-      await navigator.clipboard.writeText(link);
-      say('copied. open it on the other device.');
-      ta.hidden = true;
-    } catch {
-      ta.value = link; ta.hidden = false; ta.focus(); ta.select();
-      say("couldn't copy automatically. the link is selected below; copy it with ctrl+c / ⌘c.");
-    }
-  });
-  $('setup-qr-btn').addEventListener('click', () => {
-    if (!$('setup-qr').hidden) { $('setup-qr').hidden = true; $('setup-qr-btn').textContent = 'show QR code'; return; }
-    say('');
-    renderQr();
-  });
-  $('setup-claude').addEventListener('change', () => { $('setup-link').hidden = true; refreshQr(); });
-  // find out early whether the QR library is reachable, so the button is hidden rather than failing on tap
-  loadQr().catch(() => { $('setup-qr-btn').hidden = true; });
 }
+
+export const devices = {
+  title: 'other devices',
+  html: () => `${card(`<p>open the link or scan the code on another phone or computer to give it your home and these settings.</p>
+      <div class="acts"><button type="button" class="btn btn-accent" data-act="copy-link" data-k="copy-link">copy setup link</button><button type="button" class="btn" data-act="qr" data-k="qr">show qr code</button></div>
+      ${sayLine('link')}<div class="qr-box" hidden></div>
+      ${sw('data-act="claude"', false, 'include claude key', 'claude')}
+      ${note('the link carries your google key and home. send it only to yourself or someone in your home.')}`)}
+    ${card(`<label class="lbl" for="d-paste">paste a setup link</label>
+      <div class="inline"><input type="text" id="d-paste" data-k="paste" autocomplete="off" spellcheck="false" autocapitalize="off"><button type="button" class="btn" data-act="use-link" data-k="use-link">use it</button></div>${sayLine('paste')}`)}`,
+  // find out early whether the qr library can load, so the button is hidden rather than failing on tap
+  mount(c) { loadQr().catch(() => { const b = c.root.querySelector('[data-act="qr"]'); if (b) b.hidden = true; }); },
+  async click(b, c) {
+    const act = b.dataset.act;
+    if (act === 'copy-link') {
+      await copyText(currentLink(c), { root: c.root, name: 'link', near: b.parentElement, ok: 'copied. open it on the other device.' });
+    } else if (act === 'qr') {
+      c.memo.qr = !c.memo.qr; say(c.root, 'link', '');
+      await paintQr(c);
+    } else if (act === 'use-link') {
+      const field = c.root.querySelector('#d-paste');
+      const r = offerSetupLink(field.value);
+      say(c.root, 'paste', r.ok ? '' : r.error, !r.ok);
+      if (r.ok) field.value = '';
+    }
+  },
+  change(e, c) {
+    if (e.target.dataset.act !== 'claude') return;
+    c.memo.claude = e.target.checked;
+    const out = c.root.querySelector('textarea.copy-out');
+    if (out) out.remove();
+    paintQr(c);
+  },
+  keydown(e, c) {
+    if (e.key === 'Enter' && e.target.id === 'd-paste') { e.preventDefault(); this.click(c.root.querySelector('[data-act="use-link"]'), c); }
+  },
+};
+
+// ---------- android widget ----------
+/**
+ * The link that hands this phone's setup (and trip plan) to the widget app. The Claude key is never in it, and the page
+ * opened when the app isn't installed carries nothing. Pure.
+ */
+export function widgetIntent(settings, { plan = '', apk }) {
+  const data = `d=${encodeURIComponent(encodePayload(settings))}${plan ? `&p=${encodeURIComponent(plan)}` : ''}`;
+  return `intent://setup?${data}#Intent;scheme=homelife;package=io.github.rmcodesstuff.homelife.widget;S.browser_fallback_url=${encodeURIComponent(apk)};end`;
+}
+
+let packed = { of: '', payload: '' }; // the plan is compressed asynchronously, so it is kept ready for the link
+/** A real link (an intent only opens from a tap on one). */
+export function widgetLinkHTML(c, label, cls = 'btn') {
+  const plan = loadPlan();
+  const of = plan ? JSON.stringify(plan) : '';
+  if (of !== packed.of) {
+    packed = { of, payload: '' };
+    if (plan) encodePlan(plan).then((payload) => { if (packed.of === of) { packed.payload = payload; c.repaint(); } }).catch(() => {});
+  }
+  const href = widgetIntent(c.s, { plan: packed.payload, apk: new URL('./android/', location.href).href });
+  return `<a class="${cls}" data-k="widget-setup" href="${esc(href)}">${label}</a>`;
+}
+
+export const widget = {
+  title: 'android widget',
+  html: () => live('steps'),
+  live: {
+    steps: (c) => (isAndroid()
+      ? card(`<ol class="steps plain"><li><a class="btn" data-k="apk" href="./android/">1 get the app</a></li><li>${widgetLinkHTML(c, '2 set up the widget', 'btn btn-accent')}</li></ol>
+          ${note('do step 2 again whenever you change your home or key.')}`)
+      : card('<p>open this page on your android phone.</p><div class="acts"><a class="btn" data-k="apk" href="./android/">about the widget app</a></div>')),
+  },
+};
+
+// ---------- install ----------
+let installEvent = null;
+export const keepInstallEvent = (e) => { installEvent = e; };
+export const install = {
+  title: 'install',
+  html: () => live('install'),
+  live: {
+    install: (c) => card(c.st.installed ? '<p>home life is installed on this device.</p>'
+      : installEvent ? '<p>put home life on your home screen.</p><div class="acts"><button type="button" class="btn btn-accent" data-act="install" data-k="install">install</button></div>'
+        : `<p>${isAndroid() ? 'in chrome, open the ⋮ menu and choose add to home screen.' : "in your browser's menu, choose install or add to home screen."}</p>`),
+  },
+  async click(b, c) {
+    if (b.dataset.act !== 'install' || !installEvent) return;
+    installEvent.prompt();
+    try { await installEvent.userChoice; } catch { /* ignore */ }
+    installEvent = null;
+    c.repaint(true);
+  },
+};
 
 // ---------- incoming link ----------
 function toast(text) {
@@ -106,24 +154,43 @@ function toast(text) {
   setTimeout(() => { if (el.textContent === text) el.hidden = true; }, 9000);
 }
 
-function confirmSheet(lines, { onUse, onCancel }) {
+function confirmSheet(lines, onUse) {
   const d = document.createElement('dialog');
   d.className = 'sheet confirm';
   d.setAttribute('aria-labelledby', 'setup-confirm-h');
   d.innerHTML = `<div class="confirm-inner">
-      <h2 id="setup-confirm-h">Set up this device with your Home Life settings?</h2>
-      <p class="note tight">this replaces the settings on this device with these:</p>
+      <h2 id="setup-confirm-h">set up this device with these settings?</h2>
+      <p class="note">they replace the ones on this device.</p>
       <ul class="confirm-list">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>
-      <div class="set-row"><button class="btn btn-accent" type="button" id="setup-use">use these settings</button>
+      <div class="acts"><button class="btn btn-accent" type="button" id="setup-use">use these settings</button>
         <button class="btn" type="button" id="setup-cancel">cancel</button></div>
     </div>`;
   document.body.appendChild(d);
-  const close = (fn) => () => { d.close(); d.remove(); fn(); };
+  const close = (fn) => () => { d.close(); d.remove(); if (fn) fn(); };
   d.querySelector('#setup-use').addEventListener('click', close(onUse));
-  d.querySelector('#setup-cancel').addEventListener('click', close(onCancel));
-  d.addEventListener('cancel', (e) => { e.preventDefault(); close(onCancel)(); });
+  d.querySelector('#setup-cancel').addEventListener('click', close());
+  d.addEventListener('cancel', (e) => { e.preventDefault(); close()(); });
   d.showModal();
   d.querySelector('#setup-use').focus();
+}
+
+let app = null; // {getSettings, apply}, handed over at boot
+/** Both ways in (an opened link, a pasted one) end at the same confirm sheet. */
+function offer(parsed) {
+  if (!app || document.querySelector('dialog.confirm')) return;
+  const merged = applySetup(app.getSettings(), parsed.settings);
+  confirmSheet(summarizeSetup(merged, { includesClaudeKey: !!parsed.settings.ai }), () => app.apply(merged));
+}
+
+/** A pasted setup link (or just its #setup=… part). */
+export function offerSetupLink(text) {
+  const raw = String(text || '').trim();
+  const at = raw.indexOf(SETUP_PREFIX);
+  if (at < 0) return { ok: false, error: "that isn't a setup link. copy it again on the other device." };
+  const parsed = parseSetupHash(raw.slice(at).split(/\s/)[0]);
+  if (!parsed.ok) return parsed;
+  offer(parsed);
+  return { ok: true };
 }
 
 /**
@@ -131,13 +198,11 @@ function confirmSheet(lines, { onUse, onCancel }) {
  * or the confirm sheet. `apply(mergedSettings)` is called only after "use these settings".
  */
 export function offerSetupFromHash({ getSettings, apply }) {
+  app = { getSettings, apply };
   if (!String(location.hash).startsWith(SETUP_PREFIX)) return false;
   const parsed = parseSetupHash(location.hash);
   try { history.replaceState(null, '', location.pathname + location.search); } catch { /* ignore */ }
-  if (!parsed.ok) { toast(parsed.error); return true; }
-  if (document.querySelector('dialog.confirm')) return true;
-  const merged = applySetup(getSettings(), parsed.settings);
-  const includesKey = !!parsed.settings.ai;
-  confirmSheet(summarizeSetup(merged, { includesClaudeKey: includesKey }), { onUse: () => apply(merged), onCancel: () => {} });
+  if (!parsed.ok) toast(parsed.error);
+  else offer(parsed);
   return true;
 }

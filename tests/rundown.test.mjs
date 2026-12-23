@@ -1,7 +1,7 @@
 // The morning rundown, birthdays and read-aloud text. Everything here is fictional.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fmtMoney, safeSpotify, normalizeBriefing, rundownView, budgetPace, runClock, normalizeBirthdays, birthdayLines, birthdayTomorrow } from '../js/briefing.js';
+import { fmtMoney, safeSpotify, normalizeBriefing, rundownView, budgetPace, runClock, normalizeBirthdays, birthdayLines } from '../js/briefing.js';
 import { readAloudText } from '../js/speech.js';
 import { normalizeBridge } from '../js/calendar.js';
 
@@ -55,18 +55,18 @@ test('normalizeBriefing: errors, sections that are null or {error}, junk dropped
 
 test('rundownView: sections, money formatting, hidden when old or failed, from yesterday when stale', () => {
   const v = rundownView(normalizeBriefing(B()), '2026-11-22');
-  assert.equal(v.sub, 'from claude at 5:41am');
+  assert.equal(v.clock, '5:41am');
   assert.equal(v.clock, '5:41am');
   assert.equal(v.note, 'a quiet sunday. church first, then the drive west.');
-  assert.deepEqual(v.money.bills.map((x) => x.text), ['card payment · $412.18 · tue', 'water · $199.80 · fri']);
-  assert.deepEqual(v.money.over, ['restaurants · $410.50 of $300.00']);
-  assert.deepEqual(v.money.notable, ['costco · $286.41 · sat']);
+  assert.deepEqual(v.money.bills.map((x) => x.text), ['card payment · $412.18 · tuesday', 'water · $199.80 · friday']);
+  assert.deepEqual(v.money.over, ['restaurants · $410.50 of $300']);
+  assert.deepEqual(v.money.notable, ['costco · $286.41 · saturday']);
   assert.equal(v.money.budget.status, 'ahead of pace');
-  assert.equal(v.money.budget.text, '$2,340.12 of $3,000.00 · 73% through the month');
+  assert.equal(v.money.budget.text, '$2,340.12 of $3,000 · 73% through the month');
   assert.deepEqual(v.fantasy, { line: 'lineup locks 11am · 1 questionable', alerts: ['a starter is questionable (hamstring)'], swaps: ['start x over y (modest edge)'], waivers: [] });
   assert.deepEqual(v.playlist, { name: 'Westbound', why: 'road trip to seattle', url: 'https://open.spotify.com/playlist/abc123' });
   const y = rundownView(normalizeBriefing(B({ forDate: '2026-11-21', stale: true, data: { ...DATA, forDate: '2026-11-21' } })), '2026-11-22');
-  assert.equal(y.sub, 'from claude at 5:41am · from yesterday');
+  assert.equal(y.stale, true);
   assert.equal(rundownView(normalizeBriefing(B({ forDate: '2026-11-20' })), '2026-11-22'), null, 'older than yesterday');
   assert.equal(rundownView(normalizeBriefing({ ok: false, error: 'not_found' }), '2026-11-22'), null);
   const noGame = rundownView(normalizeBriefing(B({ data: { ...DATA, fantasy: { ...DATA.fantasy, gameDay: false, waivers: [] } } })), '2026-11-22');
@@ -74,6 +74,11 @@ test('rundownView: sections, money formatting, hidden when old or failed, from y
   const waivers = rundownView(normalizeBriefing(B({ data: { ...DATA, fantasy: { ...DATA.fantasy, gameDay: false, waivers: ['pick up z'] } } })), '2026-11-22');
   assert.deepEqual(waivers.fantasy.waivers, ['pick up z']);
   assert.equal(rundownView(normalizeBriefing(B({ data: { generatedAt: DATA.generatedAt } })), '2026-11-22'), null, 'nothing to show');
+});
+
+test('birthdays on tomorrow\'s card: that day needs no word, the day after goes by name', () => {
+  const b = normalizeBirthdays({ ok: true, upcoming: [{ name: 'Sam Roe', date: '2026-11-23', turning: 5 }, { name: 'Lee Poe', date: '2026-11-24' }] });
+  assert.deepEqual(birthdayLines(b, '2026-11-22', 2, '2026-11-23').map((x) => x.text), ["sam's birthday · turning 5", "lee's birthday tuesday"]);
 });
 
 test('budgetPace', () => {
@@ -100,9 +105,6 @@ test('birthdays: normalize, lines within 14 days, evening chip', () => {
     "today: sam's birthday", "lee's birthday tomorrow · turning 9", "pat's birthday thursday · turning 60", "mid's birthday thu, dec 3 · turning 41",
   ]);
   assert.deepEqual(birthdayLines(b, '2026-11-23').map((x) => x.text).slice(0, 1), ["today: lee's birthday · turning 9"], 'recomputed from the date, not the cached daysAway');
-  assert.equal(birthdayTomorrow(b, '2026-11-22'), "tomorrow is lee's birthday");
-  assert.equal(birthdayTomorrow(b, '2026-11-20'), '');
-  assert.equal(birthdayTomorrow({ ok: true, upcoming: [{ name: 'A B', date: '2026-11-23' }, { name: 'C D', date: '2026-11-23' }] }, '2026-11-22'), "tomorrow is a's and c's birthday");
   assert.deepEqual(normalizeBirthdays({ ok: false, error: 'contacts access not approved (redeploy and approve)' }), { ok: false, error: 'contacts access not approved (redeploy and approve)' });
   assert.deepEqual(birthdayLines({ ok: false }, '2026-11-22'), []);
 });
