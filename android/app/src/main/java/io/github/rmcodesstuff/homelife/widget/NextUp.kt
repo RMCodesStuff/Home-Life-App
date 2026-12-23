@@ -1,129 +1,112 @@
 package io.github.rmcodesstuff.homelife.widget
 
-import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.TextStyle
 import java.util.Locale
 
-/** "9am", "10:30am", "4:35pm" (the web app's clock style). */
+// What comes next, grouped by day, from cached data. Plain Kotlin so it can be tested.
+
+/** "9am", "10:30am", "noon", "midnight". */
 fun clock(h24: Int, m: Int): String {
+    if (m == 0 && h24 == 12) return "noon"
+    if (m == 0 && h24 == 0) return "midnight"
     val h = if (h24 % 12 == 0) 12 else h24 % 12
     return h.toString() + (if (m == 0) "" else String.format(Locale.US, ":%02d", m)) + (if (h24 < 12) "am" else "pm")
 }
 
-/** One line of the "up next" list. `attention` rows open the setup screen when tapped. */
-class Row(val text: String, val attention: Boolean = false, val muted: Boolean = false)
+fun weekday(d: LocalDate): String = d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.US).lowercase(Locale.US)
+fun shortDay(d: LocalDate): String = weekday(d).take(3)
 
-/** ISO with an offset or Z, or a bare local date-time (read in `zone`). Null when it is neither. */
-private fun instant(s: String, zone: ZoneId): Instant? {
-    if (s.isEmpty()) return null
-    return try { OffsetDateTime.parse(s).toInstant() } catch (e: Exception) {
-        try { LocalDateTime.parse(s).atZone(zone).toInstant() } catch (e2: Exception) { null }
-    }
+/** "today", "tomorrow", "friday", and further than a week out "friday, jan 8". */
+fun dayName(d: LocalDate, today: LocalDate): String = when {
+    d == today -> "today"
+    d == today.plusDays(1) -> "tomorrow"
+    d < today.plusDays(7) -> weekday(d)
+    else -> weekday(d) + ", " + d.month.getDisplayName(TextStyle.SHORT, Locale.US).lowercase(Locale.US) + " " + d.dayOfMonth
 }
 
-private fun dateOf(s: String): LocalDate? = try { LocalDate.parse(s.take(10)) } catch (e: Exception) { null }
+/** A stop of a trip plan, already placed in time. */
+data class Stop(val start: Instant, val title: String)
 
-/** The "up next" lines, from cached data only: plan stops on a plan day, then timed calendar events today and tomorrow. */
+/** One event line: "7:45am" or "now", the title, and "leave 7:20" for the next departure only. */
+data class EventRow(val time: String, val title: String, val leave: String? = null)
+
+/** One day with something on it. `label` is "today" (or "today · plan title"); `allDay` sits beside it. */
+data class DayGroup(val date: LocalDate, val label: String, val allDay: String, val rows: List<EventRow>)
+
 object NextUp {
-    fun rows(c: Context, setup: Setup, now: Instant, max: Int): List<Row> {
-        val out = ArrayList<Row>()
-        planStops(c, now, max).forEach { out.add(Row(it)) }
-        val cal = calendar(c, setup, now, max - out.size)
-        cal.forEach { out.add(Row(it)) }
-        if (out.isEmpty()) allDay(c, setup, now)?.let { out.add(Row(it)) }
-        return out
-    }
+    private const val LOOK_AHEAD_DAYS = 14L
 
-    private fun planStops(c: Context, now: Instant, max: Int): List<String> {
-        val text = Store.str(c, Store.PLAN) ?: return emptyList()
-        return try {
-            val plan = JSONObject(text)
-            val zdt = now.atZone(ZoneId.of(plan.getString("tz")))
-            val date = zdt.toLocalDate().toString()
-            val hm = String.format(Locale.US, "%02d:%02d", zdt.hour, zdt.minute)
-            val days = plan.getJSONArray("days")
-            val found = ArrayList<Pair<String, String>>()
-            for (i in 0 until days.length()) {
-                val d = days.getJSONObject(i)
-                if (d.getString("date") != date) continue
-                val items = d.optJSONArray("items") ?: break
-                for (j in 0 until items.length()) {
-                    val item = items.getJSONObject(j)
-                    val t = item.getString("time")
-                    if (t >= hm) found.add(Pair(t, item.getString("title").lowercase(Locale.US)))
-                }
-            }
-            found.sortBy { it.first }
-            found.take(max).map { clock(it.first.substring(0, 2).toInt(), it.first.substring(3, 5).toInt()) + " " + it.second }
-        } catch (e: Exception) {
-            emptyList()
+    /** `zoneFor` is the zone you will be in on a date (away dates read in that place's time). */
+    fun groups(
+        events: List<CalEvent>, planTitle: String, stops: List<Stop>, now: Instant,
+        zoneFor: (LocalDate) -> ZoneId, homeZone: ZoneId,
+    ): List<DayGroup> {
+        val today = now.atZone(zoneFor(now.atZone(homeZone).toLocalDate())).toLocalDate()
+        val last = today.plusDays(LOOK_AHEAD_DAYS)
+
+        class Item(val at: ZonedDateTime, val date: LocalDate, val running: Boolean, val title: String, val leaveBy: Instant?)
+
+        fun local(t: Instant): ZonedDateTime = t.atZone(zoneFor(t.atZone(homeZone).toLocalDate()))
+        val items = ArrayList<Item>()
+        for (e in events) {
+            if (e.allDay) continue
+            val start = parseInstant(e.start, homeZone) ?: continue
+            val end = parseInstant(e.end, homeZone)?.takeIf { it.isAfter(start) } ?: start
+            val running = !start.isAfter(now) && end.isAfter(now)
+            if (!running && !start.isAfter(now)) continue // finished
+            val at = local(start)
+            val date = if (running) today else at.toLocalDate()
+            if (date > last) continue
+            items.add(Item(at, date, running, e.title.ifBlank { "busy" }, parseInstant(e.leaveBy, homeZone)))
         }
-    }
-
-    private fun calendar(c: Context, setup: Setup, now: Instant, max: Int): List<String> {
-        if (max <= 0) return emptyList()
-        val text = Store.str(c, Store.CALENDAR) ?: return emptyList()
-        return try {
-            val arr = JSONArray(text)
-            val zone = setup.zone
-            val today = now.atZone(zone).toLocalDate()
-            class Ev(val start: Instant, val title: String, val leaveBy: Instant?)
-            val evs = ArrayList<Ev>()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                if (o.optBoolean("a", false)) continue
-                val st = instant(o.optString("s"), zone) ?: continue
-                evs.add(Ev(st, o.optString("t"), instant(o.optString("lb"), zone)))
+        var planDay: LocalDate? = null
+        for (s in stops) {
+            if (s.start.isBefore(now)) continue
+            val at = local(s.start)
+            if (at.toLocalDate() != today) continue
+            planDay = today
+            if (items.none { it.at.toInstant() == s.start && it.title.equals(s.title, true) }) {
+                items.add(Item(at, today, false, s.title, null))
             }
-            evs.sortBy { it.start }
-            val out = ArrayList<String>()
-            for (e in evs) {
-                if (out.size >= max) break
-                if (!e.start.isAfter(now)) continue
-                val z = e.start.atZone(zone)
-                val day = z.toLocalDate()
-                val label = when (day) {
-                    today -> "today"
-                    today.plusDays(1) -> "tomorrow"
-                    else -> day.dayOfWeek.name.take(3).lowercase(Locale.US)
-                }
-                var s = label + " " + clock(z.hour, z.minute) + " " + e.title.lowercase(Locale.US)
-                val lb = e.leaveBy
-                if (lb != null && lb.isAfter(now)) {
-                    val l = lb.atZone(zone)
+        }
+        items.sortWith(compareBy<Item> { !it.running }.thenBy { it.at.toInstant() })
+        val leaver = items.firstOrNull { it.leaveBy != null && it.leaveBy.isAfter(now) }
+
+        // all-day events by the days they cover (end is the day after the last)
+        val allDay = HashMap<LocalDate, ArrayList<String>>()
+        for (e in events) {
+            if (!e.allDay) continue
+            val s = parseDate(e.start) ?: continue
+            val end = parseDate(e.end)?.takeIf { it > s } ?: s.plusDays(1)
+            var d = maxOf(s, today)
+            while (d < end && d <= last) {
+                allDay.getOrPut(d) { ArrayList() }.add(e.title.ifBlank { "busy" })
+                d = d.plusDays(1)
+            }
+        }
+
+        // a day is listed when it has something timed; today also for an all-day event alone
+        val days = items.map { it.date }.toMutableSet()
+        if (today in allDay) days.add(today)
+        if (items.isEmpty() && days.isEmpty()) allDay.keys.minOrNull()?.let { days.add(it) }
+
+        val said = HashSet<String>()
+        return days.sorted().map { d ->
+            var label = dayName(d, today)
+            if (d == planDay && planTitle.isNotBlank()) label += " · $planTitle"
+            val extra = allDay[d].orEmpty().filter { said.add(it) }.joinToString(", ")
+            DayGroup(d, label, extra, items.filter { it.date == d }.map {
+                val leave = if (it === leaver) {
+                    val l = local(it.leaveBy!!)
                     val h = if (l.hour % 12 == 0) 12 else l.hour % 12
-                    s += String.format(Locale.US, " · leave %d:%02d", h, l.minute)
-                }
-                out.add(s)
-            }
-            out
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
-
-    /** One all-day event (a trip or a stay) covering today or tomorrow, shown only when nothing timed is left. */
-    private fun allDay(c: Context, setup: Setup, now: Instant): String? {
-        val text = Store.str(c, Store.CALENDAR) ?: return null
-        return try {
-            val arr = JSONArray(text)
-            val today = now.atZone(setup.zone).toLocalDate()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                if (!o.optBoolean("a", false)) continue
-                val s = dateOf(o.optString("s")) ?: continue
-                val e = dateOf(o.optString("e")) ?: s.plusDays(1)
-                if (!s.isAfter(today) && e.isAfter(today)) return "all day · " + o.optString("t").lowercase(Locale.US)
-            }
-            null
-        } catch (ex: Exception) {
-            null
+                    String.format(Locale.US, "leave %d:%02d", h, l.minute)
+                } else null
+                EventRow(if (it.running) "now" else clock(it.at.hour, it.at.minute), it.title, leave)
+            })
         }
     }
 }
