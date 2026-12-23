@@ -13,7 +13,8 @@ Users get the APK from the install page, `android/index.html` (served at `/Home-
   so the app shows what it found and applies nothing until "use this setup" is tapped.
 - **By hand:** paste a setup link, its payload or the JSON.
 
-Home, units, calendar url and key, the manual trip and hidden trips are kept in private SharedPreferences only.
+Home, units, calendar url and key, the names of hidden calendars, the manual trip and hidden trips are kept in private
+SharedPreferences only.
 
 ## How it works
 
