@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two copies on top of each other, each hiding what the other shows, so both colors follow light and dark. -->
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+    <TextView
+        android:id="@+id/text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="13sp"
+        android:textColor="@color/muted"
+        android:fontFamily="serif"
+        android:breakStrategy="simple"
+        android:hyphenationFrequency="none"
+        android:maxLines="3" />
+    <TextView
+        android:id="@+id/ref"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="13sp"
+        android:textColor="@color/ink"
+        android:fontFamily="serif"
+        android:breakStrategy="simple"
+        android:hyphenationFrequency="none"
+        android:maxLines="3"
+        android:importantForAccessibility="no" />
+</FrameLayout>

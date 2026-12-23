@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_description">Weather, what is next on your day, and the daily verse.</string>
+    <string name="widget_description">The temperature, what is next, and the days ahead.</string>
 </resources>

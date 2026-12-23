@@ -4,6 +4,7 @@ import android.net.Uri
 import android.util.Base64
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.zip.Inflater
 
@@ -15,15 +16,22 @@ private val TIME_RE = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
 
 private fun b64u(s: String): ByteArray = Base64.decode(s, Base64.URL_SAFE or Base64.NO_WRAP)
 
-/** The web app's device link: `...#setup=<base64url JSON>` (see js/devicesetup.js). A bare payload also works. */
+/** Characters; real setups are 1 to 4 KB. */
+const val MAX_LINK = 60_000
+
+/** The web app's device link (`...#setup=<base64url JSON>`, see js/devicesetup.js), the payload alone, or the JSON. */
 fun parseSetup(input: String): Parsed<Setup> {
-    var t = input.filter { !it.isWhitespace() }
-    val at = t.indexOf("#setup=")
-    if (at >= 0) t = t.substring(at + 7)
+    if (input.length > MAX_LINK) return Parsed(null, "that setup link is too big to be one of ours.")
+    var t = input.trim()
+    if (!t.startsWith("{")) {
+        t = t.filter { !it.isWhitespace() }
+        val at = t.indexOf("#setup=")
+        if (at >= 0) t = t.substring(at + 7)
+    }
     if (t.isEmpty()) return Parsed(null, "paste your setup link first.")
     val root: JSONObject
     try {
-        root = JSONObject(String(b64u(t), Charsets.UTF_8))
+        root = JSONObject(if (t.startsWith("{")) t else String(b64u(t), Charsets.UTF_8))
     } catch (e: Exception) {
         return Parsed(null, "that setup link is damaged or cut off. copy it again.")
     }
@@ -33,8 +41,8 @@ fun parseSetup(input: String): Parsed<Setup> {
     val home = s.optJSONObject("home")
     val lat = home?.optDouble("lat", Double.NaN) ?: Double.NaN
     val lon = home?.optDouble("lon", Double.NaN) ?: Double.NaN
-    if (home == null || lat.isNaN() || lon.isNaN()) {
-        return Parsed(null, "that setup link has no home city. set a home city in home life first, then copy the link again.")
+    if (home == null || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) {
+        return Parsed(null, "that setup link has no home city. set one in home life, then try again.")
     }
     val cal = s.optJSONObject("calendar")
     var calUrl = cal?.optString("url", "")?.trim() ?: ""
@@ -44,9 +52,30 @@ fun parseSetup(input: String): Parsed<Setup> {
         if (calKey.isEmpty()) calKey = Uri.parse(calUrl).getQueryParameter("key")?.trim() ?: ""
         calUrl = calUrl.substringBefore("?")
     }
-    if (!calUrl.startsWith("https://")) { calUrl = ""; calKey = "" }
+    if (!calUrl.startsWith("https://") || calUrl.length > 500) { calUrl = ""; calKey = "" }
     val units = if (s.optString("units") == "metric") "metric" else "imperial"
-    return Parsed(Setup(home.optString("name", "").ifBlank { "home" }, lat, lon, home.optString("timezone", ""), units, calUrl, calKey), null)
+    val trip = s.optJSONObject("trip")
+    val name = home.optString("name", "").take(80).ifBlank { "home" }
+    return Parsed(Setup(name, lat, lon, home.optString("timezone", "").take(60), units, calUrl, calKey,
+        trip?.optJSONObject("manual")?.let { manualTripOf(it) },
+        ignoreList(trip?.optJSONArray("ignore")?.toString(), LocalDate.now().minusDays(1))), null)
+}
+
+/** What `homelife://setup?d=<setup payload>[&p=<plan payload>]` carries. */
+class DeepLink(val setup: Setup, val plan: String?)
+
+/** Any web page can send one of these, so nothing is applied here; the screen asks first. */
+fun parseDeepLink(link: String): Parsed<DeepLink> {
+    val bad = Parsed<DeepLink>(null, "that link didn't work. go back to home life and tap set up the widget again.")
+    if (link.length > MAX_LINK) return bad
+    val uri = try { Uri.parse(link) } catch (e: Exception) { return bad }
+    if (uri.scheme != "homelife" || uri.host != "setup" || !uri.isHierarchical) return bad
+    val d = uri.getQueryParameter("d") ?: return bad
+    if (d.isEmpty() || !d.all { it.isLetterOrDigit() || it == '-' || it == '_' }) return bad
+    val setup = parseSetup(d)
+    val value = setup.value ?: return Parsed(null, setup.error)
+    val plan = uri.getQueryParameter("p")?.takeIf { it.isNotEmpty() }?.let { parsePlan(it).value }
+    return Parsed(DeepLink(value, plan), null)
 }
 
 private fun inflateRaw(bytes: ByteArray, cap: Int): ByteArray {

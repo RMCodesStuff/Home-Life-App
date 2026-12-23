@@ -5,6 +5,7 @@ on:
     paths:
       - "android/**"
       - "data/verses.json"
+      - "data/airports.json"
       - ".github/workflows/android.yml"
   workflow_dispatch:
 

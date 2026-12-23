@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="horizontal"
+    android:id="@+id/block"
+    android:layout_width="match_parent"
+    android:layout_height="24sp"
+    android:baselineAligned="false"
+    android:focusable="true">
+    <FrameLayout
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:minWidth="62dp">
+        <TextView
+            android:id="@+id/sizer"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:textSize="15sp"
+            android:textColor="@color/muted"
+            android:includeFontPadding="false"
+            android:visibility="invisible"
+            android:importantForAccessibility="no"
+            android:maxLines="1"
+            android:ellipsize="end" />
+        <TextView
+            android:id="@+id/time"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:textSize="15sp"
+            android:textColor="@color/muted"
+            android:includeFontPadding="false"
+            android:gravity="center_vertical"
+            android:importantForAccessibility="no"
+            android:maxLines="1"
+            android:ellipsize="end" />
+    </FrameLayout>
+    <TextView
+        android:id="@+id/title"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:textSize="15sp"
+        android:textColor="@color/ink"
+        android:includeFontPadding="false"
+        android:gravity="center_vertical"
+        android:layout_weight="1"
+        android:layout_marginStart="8dp"
+        android:importantForAccessibility="no"
+        android:maxLines="1"
+        android:ellipsize="end" />
+    <TextView
+        android:id="@+id/leave"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:textSize="13sp"
+        android:textColor="@color/accent"
+        android:includeFontPadding="false"
+        android:gravity="center_vertical"
+        android:layout_marginStart="8dp"
+        android:importantForAccessibility="no"
+        android:maxLines="1"
+        android:ellipsize="end" />
+</LinearLayout>

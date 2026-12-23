@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- generated from js/icons.js by tools/build-widget-icons.mjs; do not edit -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M5.8999999999999995 8.6a2.7 2.7 0 1 0 5.4 0a2.7 2.7 0 1 0 -5.4 0z"
+        android:strokeColor="@color/accent"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M8.60 3.70L8.60 1.90M12.06 5.14L13.34 3.86M13.50 8.60L15.30 8.60M5.14 12.06L3.86 13.34M3.70 8.60L1.90 8.60M5.14 5.14L3.86 3.86"
+        android:strokeColor="@color/accent"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M9.5 19.5h8.2a3.2 3.2 0 0 0 .5-6.35 4.7 4.7 0 0 0-8.9.9A3.3 3.3 0 0 0 9.5 19.5z"
+        android:strokeColor="@color/accent"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

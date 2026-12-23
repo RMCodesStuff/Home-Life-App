@@ -5,18 +5,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import org.json.JSONException
-import java.net.ConnectException
+import java.io.FileNotFoundException
 import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.net.URL
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.util.Locale
 
 /** Network calls (call from a background thread only). Results go to the cache; failures only set an error string. */
 object Fetch {
     private const val TIMEOUT_MS = 90_000
     private const val MAX_BYTES = 2_000_000
+    private const val MAX_EVENTS = 250
 
     private fun get(url: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -39,104 +41,135 @@ object Fetch {
     private fun num(a: JSONArray?, i: Int): Double? =
         if (a == null || a.isNull(i)) null else a.optDouble(i).takeIf { !it.isNaN() }
 
-    fun weather(c: Context): Boolean {
+    private fun spot(lat: Double, lon: Double) = String.format(Locale.US, "%.4f,%.4f", lat, lon)
+
+    /** True when the cached forecast is not for where you are now (a flight landed, a trip ended). */
+    fun moved(c: Context, now: Instant = Instant.now()): Boolean {
         val s = Store.loadSetup(c) ?: return false
+        val away = Store.away(c, s, now)
+        val cached = Store.json(c, Store.WEATHER) ?: return true
+        return cached.optString("for") != spot(away?.lat ?: s.lat, away?.lon ?: s.lon)
+    }
+
+    /** Seven days for where you are: home, or the place a flight took you. */
+    fun weather(c: Context, now: Instant = Instant.now()): Boolean {
+        val s = Store.loadSetup(c) ?: return false
+        val away = Store.away(c, s, now)
+        val lat = away?.lat ?: s.lat
+        val lon = away?.lon ?: s.lon
         return try {
             val url = String.format(Locale.US,
                 "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f" +
-                    "&current=temperature_2m,apparent_temperature,weather_code,is_day" +
-                    "&hourly=temperature_2m,weather_code" +
-                    "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
-                    "&temperature_unit=%s&timezone=auto&forecast_days=2",
-                s.lat, s.lon, if (s.metric) "celsius" else "fahrenheit")
+                    "&current=temperature_2m,weather_code,is_day" +
+                    "&hourly=temperature_2m,weather_code,is_day,precipitation_probability" +
+                    "&daily=weather_code,temperature_2m_max,temperature_2m_min" +
+                    "&temperature_unit=%s&timezone=auto&forecast_days=7",
+                lat, lon, if (s.metric) "celsius" else "fahrenheit")
             val j = JSONObject(get(url))
             val cur = j.getJSONObject("current")
-            val daily = j.optJSONObject("daily")
+            val off = j.optInt("utc_offset_seconds")
             val o = JSONObject()
+            o.put("for", spot(lat, lon))
+            o.put("place", (away?.city ?: s.name).lowercase(Locale.US))
+            if (away != null) {
+                o.put("zone", j.optString("timezone"))
+                o.put("until", away.returnDate.toString())
+            }
+            o.put("off", off)
             if (!cur.isNull("temperature_2m")) o.put("temp", cur.getDouble("temperature_2m"))
-            if (!cur.isNull("apparent_temperature")) o.put("feels", cur.getDouble("apparent_temperature"))
             if (!cur.isNull("weather_code")) o.put("code", cur.getInt("weather_code"))
             o.put("isDay", cur.optInt("is_day", 1) == 1)
-            num(daily?.optJSONArray("temperature_2m_max"), 0)?.let { o.put("hi", it) }
-            num(daily?.optJSONArray("temperature_2m_min"), 0)?.let { o.put("lo", it) }
-            num(daily?.optJSONArray("precipitation_probability_max"), 0)?.let { o.put("pop", it.toInt()) }
-            // tomorrow, and the next ~48 hours (local wall-clock times), for the widget's weather rows
-            num(daily?.optJSONArray("temperature_2m_max"), 1)?.let { o.put("d1hi", it) }
-            daily?.optJSONArray("weather_code")?.let { if (it.length() > 1 && !it.isNull(1)) o.put("d1code", it.optInt(1)) }
-            num(daily?.optJSONArray("precipitation_probability_max"), 1)?.let { o.put("d1pop", it.toInt()) }
-            if (j.has("utc_offset_seconds")) o.put("off", j.optInt("utc_offset_seconds"))
-            val ht = j.optJSONObject("hourly")
-            val times = ht?.optJSONArray("time")
-            val temps = ht?.optJSONArray("temperature_2m")
-            val codes = ht?.optJSONArray("weather_code")
-            if (times != null && temps != null && codes != null) {
-                val hrs = JSONArray()
-                for (i in 0 until minOf(times.length(), temps.length(), codes.length(), 48)) {
-                    if (temps.isNull(i) || codes.isNull(i)) continue
-                    hrs.put(JSONArray().put(times.getString(i)).put(temps.getDouble(i)).put(codes.getInt(i)))
-                }
-                o.put("hrs", hrs)
+
+            val daily = j.getJSONObject("daily")
+            val dates = daily.getJSONArray("time")
+            val days = JSONArray()
+            for (i in 0 until minOf(dates.length(), 7)) {
+                val code = num(daily.optJSONArray("weather_code"), i) ?: continue
+                val hi = num(daily.optJSONArray("temperature_2m_max"), i) ?: continue
+                val lo = num(daily.optJSONArray("temperature_2m_min"), i) ?: continue
+                days.put(JSONArray().put(dates.getString(i)).put(code.toInt()).put(hi).put(lo))
             }
+            o.put("daily", days)
+
+            // the next 36 hours, in the place's wall-clock time
+            val hourly = j.getJSONObject("hourly")
+            val times = hourly.getJSONArray("time")
+            val from = LocalDateTime.ofEpochSecond(now.epochSecond + off, 0, ZoneOffset.UTC).withMinute(0).withSecond(0)
+            val hours = JSONArray()
+            for (i in 0 until times.length()) {
+                if (hours.length() >= 36) break
+                if (LocalDateTime.parse(times.getString(i)) < from) continue
+                val temp = num(hourly.optJSONArray("temperature_2m"), i) ?: continue
+                val code = num(hourly.optJSONArray("weather_code"), i) ?: continue
+                hours.put(JSONArray().put(times.getString(i)).put(temp).put(code.toInt())
+                    .put(num(hourly.optJSONArray("is_day"), i)?.toInt() ?: 1)
+                    .put(num(hourly.optJSONArray("precipitation_probability"), i)?.toInt() ?: 0))
+            }
+            o.put("hrs", hours)
             Store.put(c, Store.WEATHER to o.toString(), Store.WEATHER_AT to System.currentTimeMillis(), Store.WEATHER_ERR to null)
             true
         } catch (e: Exception) {
-            Store.put(c, Store.WEATHER_ERR to (e.message ?: e.javaClass.simpleName))
+            Store.put(c, Store.WEATHER_ERR to "down")
             false
         }
     }
 
-    private class CalError(msg: String) : Exception(msg)
+    private class CalError(val problem: String) : Exception(problem)
 
-    private fun calendarMessage(e: Exception): String = when {
-        e is CalError -> e.message ?: "calendar error"
-        e is SocketTimeoutException -> "the google script took longer than 90 seconds to answer. it is usually quicker on the next try."
-        e is UnknownHostException || e is ConnectException -> "couldn't reach the calendar link. check your connection."
-        e is JSONException -> "the calendar link didn't return calendar data. check that the url is the full web app url (it ends in /exec)."
-        e.message?.startsWith("http 40") == true -> "the calendar link answered ${e.message?.removePrefix("http ")}. redeploy the web app with \"who has access\" set to anyone."
-        e.message?.startsWith("http ") == true -> "the calendar link answered ${e.message?.removePrefix("http ")}. check the url and redeploy."
-        else -> "something went wrong reaching your calendar (${e.message ?: e.javaClass.simpleName})."
+    private fun problem(e: Exception): String = when {
+        e is CalError -> e.problem
+        e is JSONException -> CalProblem.LINK
+        e is FileNotFoundException || e.message?.startsWith("http 4") == true -> CalProblem.LINK
+        else -> CalProblem.DOWN
     }
 
-    /** Same request as the web app's bridge call (js/calendar.js), days=2. Only the fields the widget needs are cached. */
-    fun calendar(c: Context): Boolean {
+    /** Same request as the web app's (js/calendar.js): key, days, and from for leave-by. Only what the widget needs is kept. */
+    fun calendar(c: Context, now: Instant = Instant.now()): Boolean {
         val s = Store.loadSetup(c) ?: return false
         if (!s.hasCalendar) {
-            Store.put(c, Store.CALENDAR to null, Store.CAL_ERR to null, Store.CAL_COUNT to null, Store.CAL_AT to null)
+            Store.put(c, Store.CALENDAR to null, Store.CAL_ERR to null, Store.CAL_AT to null)
             return false
         }
         return try {
-            val url = s.calUrl + (if (s.calUrl.contains("?")) "&" else "?") + "key=" + URLEncoder.encode(s.calKey, "UTF-8") + "&days=2"
+            val away = Store.away(c, s, now)
+            val url = s.calUrl + "?key=" + URLEncoder.encode(s.calKey, "UTF-8") + "&days=14&from=" +
+                spot(away?.lat ?: s.lat, away?.lon ?: s.lon)
             val j = JSONObject(get(url))
             if (!j.optBoolean("ok", true)) {
-                if (j.optString("error") == "unauthorized") {
-                    throw CalError("your calendar key didn't match. in home life on a device where your day shows events, copy the setup link again and paste it here.")
-                }
-                throw CalError("the calendar link answered with an error (${j.optString("error", "unknown")}).")
+                throw CalError(if (j.optString("error") == "unauthorized") CalProblem.KEY else CalProblem.LINK)
             }
-            val src = j.optJSONArray("events") ?: JSONArray()
+            val src = j.getJSONArray("events")
             val out = JSONArray()
-            var timed = 0
-            for (i in 0 until minOf(src.length(), 60)) {
+            for (i in 0 until src.length()) {
+                if (out.length() >= MAX_EVENTS) break
                 val e = src.optJSONObject(i) ?: continue
                 val start = e.optString("start")
                 if (start.isEmpty()) continue
                 val o = JSONObject()
                 o.put("t", e.optString("title", "").take(120))
+                o.put("l", e.optString("location", "").take(200))
                 o.put("s", start)
                 o.put("e", e.optString("end", start))
-                val allDay = e.optBoolean("allDay", false)
-                o.put("a", allDay)
-                if (!allDay) timed++
+                o.put("a", e.optBoolean("allDay", false))
                 val lb = e.optJSONObject("travel")?.optString("leaveBy", "") ?: ""
                 if (lb.isNotEmpty()) o.put("lb", lb)
                 out.put(o)
             }
-            Store.put(c, Store.CALENDAR to out.toString(), Store.CAL_AT to System.currentTimeMillis(),
-                Store.CAL_COUNT to out.length().toLong(), Store.CAL_ERR to null)
+            Store.put(c, Store.CALENDAR to out.toString(), Store.CAL_AT to System.currentTimeMillis(), Store.CAL_ERR to null)
             true
         } catch (e: Exception) {
-            Store.put(c, Store.CAL_ERR to calendarMessage(e))
+            Store.put(c, Store.CAL_ERR to problem(e))
             false
+        }
+    }
+
+    /** Weather and/or calendar, then weather once more if the calendar says you are somewhere else. */
+    fun run(c: Context, weather: Boolean, calendar: Boolean, after: () -> Unit = {}) {
+        if (weather) { weather(c); after() }
+        if (calendar) {
+            calendar(c)
+            if (Store.str(c, Store.WEATHER_ERR) == null && moved(c)) weather(c)
+            after()
         }
     }
 }
