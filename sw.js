@@ -1,7 +1,7 @@
 /* Home Life service worker. Same-origin: stale-while-revalidate. Fonts, the
    Anthropic SDK and the QR library: cache-first. Everything else goes straight to the network, and the
    Firebase SDK (www.gstatic.com), OpenStreetMap and RainViewer are never intercepted. */
-const VERSION = 'home-life-v15';
+const VERSION = 'home-life-v16';
 const CORE = VERSION + '-core';
 const RUNTIME = VERSION + '-runtime';
 
@@ -44,8 +44,11 @@ self.addEventListener('install', (event) => {
   })());
 });
 
+let restartWindows = false;
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+  if (!event.data || event.data.type !== 'SKIP_WAITING') return;
+  restartWindows = !!event.data.restart;
+  self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
@@ -54,6 +57,12 @@ self.addEventListener('activate', (event) => {
     const names = await caches.keys();
     await Promise.all(names.filter((n) => !keep.includes(n)).map((n) => caches.delete(n)));
     await self.clients.claim();
+    if (!restartWindows) return;
+    // connect/ is about to change the settings: a window still running an older version would keep, and save, the old ones.
+    // Not awaited: these page loads wait for this very handler to finish. Without the #part, or nothing would reload.
+    for (const w of await self.clients.matchAll({ type: 'window' })) {
+      if (!w.url.includes('/connect/')) w.navigate(w.url.split('#')[0]).catch(() => {});
+    }
   })());
 });
 

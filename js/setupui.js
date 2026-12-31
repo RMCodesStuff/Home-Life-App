@@ -49,7 +49,8 @@ export function shareable(settings, issues) {
 const fixNotice = (text) => card(`<div class="notice">${icon('alert', { size: 20 })}<div>${text}<br><a class="btn btn-accent" data-k="fix-cal-key" href="#settings/google">fix it</a></div></div>`);
 
 // ---------- other devices ----------
-const currentLink = (c) => buildSetupLink(location.origin + location.pathname, shareable(c.api.getSettings(), c.st.issues), { includeClaudeKey: !!c.memo.claude });
+/** Through connect/, so the other device updates its app before it reads the link. */
+const currentLink = (c) => buildSetupLink(new URL('connect/', location.origin + location.pathname).href, shareable(c.api.getSettings(), c.st.issues), { includeClaudeKey: !!c.memo.claude });
 
 async function paintQr(c) {
   const box = c.root.querySelector('.qr-box');

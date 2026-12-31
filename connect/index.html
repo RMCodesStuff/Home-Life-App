@@ -15,8 +15,8 @@
 <body>
 <p role="status">opening home life…</p>
 <script>
-  // Where key links land (connect/#key=…). A browser that used the app before still opens its cached version, and an older
-  // one doesn't know these links: let the newest version take over first, then hand the link on.
+  // Where links that connect a device land (connect/#key=… and connect/#setup=…). A browser that used the app before still
+  // opens its cached version, which may not know them: let the newest version take over first, then hand the link on.
   (async () => {
     try {
       const reg = 'serviceWorker' in navigator && await navigator.serviceWorker.getRegistration();
@@ -25,7 +25,7 @@
         const worker = reg.installing || reg.waiting;
         if (worker) await new Promise((done) => {
           const step = () => {
-            if (worker.state === 'installed') worker.postMessage({ type: 'SKIP_WAITING' });
+            if (worker.state === 'installed') worker.postMessage({ type: 'SKIP_WAITING', restart: true });
             if (worker.state === 'activated' || worker.state === 'redundant') done();
           };
           worker.addEventListener('statechange', step);
