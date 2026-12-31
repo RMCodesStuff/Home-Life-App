@@ -1,5 +1,5 @@
 // Home Life — entry module: boot, state, refresh loop, wiring.
-import { loadSettings, saveSettings, cloneSettings, getJSON, setJSON, remove, KEYS, wxKey, aqKey, alKey, pruneCaches } from './js/store.js';
+import { loadSettings, saveSettings, cloneSettings, settingsChange, getJSON, setJSON, remove, KEYS, wxKey, aqKey, alKey, pruneCaches } from './js/store.js';
 import { localNow, datePart, diffDays, addDays, dowShort, fmtClock } from './js/time.js';
 import { fetchRawForecast, fetchAirQuality, fetchAlerts, normalize } from './js/weather.js';
 import { makeGeocoder, cachedGeocode } from './js/geo.js';
@@ -22,8 +22,10 @@ import { renderAll, renderPlanCard, paint, topbarHTML, clockAt, esc } from './js
 import { ui, setFineOpen } from './js/uistate.js';
 import { initRoute, go, currentRoute, routeHash } from './js/route.js';
 import { icon } from './js/icons.js';
-import { initSettings, showSettings, settingsTitle, refreshStatus, setInstallPrompt, mountCityPicker, rebuildSettings } from './js/settings.js';
-import { offerSetupFromHash } from './js/setupui.js';
+import { initSettings, showSettings, settingsTitle, refreshStatus, setInstallPrompt, mountCityPicker, rebuildSettings, tryGoogleKey } from './js/settings.js';
+import { offerSetupFromHash, keyWithoutUrl } from './js/setupui.js';
+import { parseKeyHash } from './js/devicesetup.js';
+import { isPhone } from './js/settings-base.js';
 import { verseFor, shareText, spokenVerse, normalizeVerseSettings } from './js/verse.js';
 import { verseCardHTML } from './js/versecard.js';
 import { loadPlan, savePlan, clearPlan, loadDone, saveDone, setDone, composePlan } from './js/plan.js';
@@ -339,7 +341,7 @@ function render() {
 }
 
 // ---------- data ----------
-async function loadTripModels(force) {
+async function loadTripModels(force, mine = () => true) {
   const out = {};
   if (!state.travel || !state.home) { state.tripModels = out; return; }
   const units = state.settings.units;
@@ -361,13 +363,14 @@ async function loadTripModels(force) {
     }
     if (model) list.forEach((x) => { out[x.id] = model; });
   }));
+  if (!mine()) return;
   state.tripModels = out;
   const keep = [wxKey(state.home.place.lat, state.home.place.lon, units), aqKey(state.settings.home.lat, state.settings.home.lon), alKey(state.settings.home.lat, state.settings.home.lon),
     ...trips.map((t) => wxKey(t.lat, t.lon, units)), wxKey(state.settings.home.lat, state.settings.home.lon, units)];
   pruneCaches(keep);
 }
 
-async function runTravel(maxUncached) {
+async function runTravel(maxUncached, mine = () => true) {
   if (!state.home) { state.travel = null; return; }
   const h = state.settings.home;
   let detected = null;
@@ -376,6 +379,7 @@ async function runTravel(maxUncached) {
       detected = await detectTrips({ events: filterEvents(state.cal.events, state.settings.calendars), home: { lat: h.lat, lon: h.lon }, today: homeToday(), geocode: makeGeocoder({ maxUncached }), ignore: state.settings.trip.ignore || [] });
     } catch { detected = state.travel; } // keep previous
   }
+  if (!mine()) return;
   // a trip typed in settings works without the calendar, and wins over detected trips on the same dates
   state.travel = withManualTrip(detected, state.settings.trip.manual);
 }
@@ -472,7 +476,7 @@ const samePlace = (a, b) => !!a && !!b && Math.abs(a.lat - b.lat) < 0.01 && Math
  * Trips are found from the calendar answer itself, so a first load asks before it knows about them. When travel changes
  * where you are (`from`) or which trip leaves soon, ask once more so leave-by and the trip drive match.
  */
-async function refetchIfTravelChanged() {
+async function refetchIfTravelChanged(mine) {
   const s = state.settings;
   const b = state.cal && state.cal.bridge;
   if (!s.calendar.url || !b || b.version < 2 || !state.home) return;
@@ -481,18 +485,29 @@ async function refetchIfTravelChanged() {
   const tripChanged = (trip ? trip.id : '') !== (b.tripReq ? b.tripReq.id : '');
   if (!tripChanged && samePlace(from, b.fromReq || from)) return;
   try {
-    const url = s.calendar.url;
-    const v = await fetchCalendar(url, s.calendar.secret, 14, { from, trip });
-    if (url !== state.settings.calendar.url) return;
+    const { url, secret } = s.calendar;
+    const v = await fetchCalendar(url, secret, 14, { from, trip });
+    if (!mine() || url !== state.settings.calendar.url || secret !== state.settings.calendar.secret) return;
     applyCalendar(v, { from, trip });
     render();
   } catch { /* the next refresh asks again */ }
 }
 
 let refreshing = null;
-async function refresh({ manual = false } = {}) {
-  if (refreshing) return refreshing;
-  refreshing = (async () => {
+let run = 0; // the newest refresh; an older one's answers are dropped
+/** For when there is nothing left to load: whatever is on its way no longer counts. */
+function dropRefresh() {
+  run += 1;
+  refreshing = null;
+  state.loading = false;
+}
+/** A run in flight is shared, unless `restart`: what it was asked with (the key, say) has changed. */
+async function refresh({ manual = false, restart = false } = {}) {
+  if (refreshing && !restart) return refreshing;
+  run += 1;
+  const id = run;
+  const mine = () => id === run;
+  const started = (async () => {
     const s = state.settings;
     const h = s.home;
     if (!h) return;
@@ -510,7 +525,7 @@ async function refresh({ manual = false } = {}) {
       fetchAirQuality(h.lat, h.lon),
       fetchAlerts(h.lat, h.lon, h.countryCode),
     ]);
-    if (units !== state.settings.units || h !== state.settings.home) return; // settings changed mid-flight
+    if (!mine()) return;
     let aqData;
     if (aq.status === 'fulfilled' && aq.value) { aqData = aq.value; setJSON(aqKey(h.lat, h.lon), { at: Date.now(), data: aq.value }); } else { const c = getJSON(aqKey(h.lat, h.lon)); aqData = c && c.data; }
     let alerts = [];
@@ -530,7 +545,7 @@ async function refresh({ manual = false } = {}) {
     // Weather first: hero, hourly and week render now; calendar sections keep their cached / loading state until the script answers.
     if (state.home || state.wxError) { render(); refreshStatus(); }
     const [cal] = await calP;
-    if (units !== state.settings.units || h !== state.settings.home || calUrl !== state.settings.calendar.url) return;
+    if (!mine()) return;
     if (cal.status === 'fulfilled') {
       if (cal.value) applyCalendar(cal.value, { from: fromReq, trip: tripReq });
       else state.cal = null;
@@ -540,19 +555,25 @@ async function refresh({ manual = false } = {}) {
     refreshStatus();
     if (state.home) {
       const hadTravel = !!state.travel;
-      await runTravel(12);
-      await loadTripModels(true);
+      await runTravel(12, mine);
+      if (!mine()) return;
+      await loadTripModels(true, mine);
+      if (!mine()) return;
       if (state.travel || hadTravel) { render(); refreshStatus(); }
-      await refetchIfTravelChanged();
+      await refetchIfTravelChanged(mine);
+      if (!mine()) return;
       await loadExtras();
+      if (!mine()) return;
       render();
       await maybeAI();
+      if (!mine()) return;
     }
     state.loading = false;
     render();
     void manual;
   })();
-  try { await refreshing; } finally { refreshing = null; state.loading = false; }
+  refreshing = started;
+  try { await started; } finally { if (mine()) { refreshing = null; state.loading = false; } }
 }
 
 /** The v3 facts Claude may weave in (today's view only). */
@@ -660,7 +681,7 @@ function onSettingsSaved(st, kind) {
       break;
     case 'trip':
       // a manual trip changes travel, the forecasts to load and what the bridge is asked
-      runTravel(0).then(() => loadTripModels(true)).then(() => { render(); refreshStatus(); refresh(); });
+      runTravel(0).then(() => loadTripModels(true)).then(() => { render(); refreshStatus(); refresh({ restart: true }); });
       break;
     case 'home':
     case 'units':
@@ -668,15 +689,17 @@ function onSettingsSaved(st, kind) {
       restoreFromCache();
       if (state.home) { runTravel(0).then(() => loadTripModels(false)).then(() => render()); }
       render();
-      refresh();
+      refresh({ restart: true });
       break;
     case 'calendar':
+      state.calError = null; state.calFails = 0; // whatever went wrong belongs to the old link or key
       if (!state.settings.calendar.url) {
-        state.cal = null; state.calError = null; state.calFails = 0;
+        state.cal = null;
         runTravel(0).then(() => loadTripModels(true)).then(() => render()); // a manual trip survives without the calendar
         render();
       }
-      else refresh();
+      // with a home, restart even without a url: the weather may still be on its way
+      if (state.settings.home) refresh({ restart: true }); else dropRefresh();
       break;
     case 'ai':
       state.aiError = null; state.aiFailAt = 0;
@@ -688,16 +711,48 @@ function onSettingsSaved(st, kind) {
 }
 
 /** "use these settings" on a setup link: the merged settings replace this device's, then everything reloads like a home change. */
-function applySetupSettings(merged) {
-  const inFlight = refreshing;
+function applySetupSettings(merged, { keepTyping = false } = {}) {
   state.settings = cloneSettings(merged);
   saveSettings(state.settings);
   applyTheme(state.settings.theme);
   state.cal = null; state.calError = null; state.calFails = 0; state.ai = null; state.aiError = null; state.aiFailAt = 0;
-  rebuildSettings();
-  if (!state.settings.home) { state.home = null; state.travel = null; state.tripModels = {}; render(); return; }
+  if (!(keepTyping && typingInSettings())) rebuildSettings();
+  if (!state.settings.home) { dropRefresh(); state.home = null; state.travel = null; state.tripModels = {}; render(); return; }
   onSettingsSaved(state.settings, 'home');
-  if (inFlight) inFlight.catch(() => {}).then(() => refresh());
+}
+
+function typingInSettings() {
+  const a = document.activeElement;
+  return !!a && pages.settings.contains(a) && a.matches('input:not([type="checkbox"]):not([type="radio"]), textarea');
+}
+
+/** Another window (the installed app, a tab a setup link was used in) changed the settings: take them, so ours don't overwrite them. */
+function adoptSettings() {
+  if (getJSON(KEYS.settings) === undefined) return;
+  const next = loadSettings();
+  const change = settingsChange(state.settings, next);
+  if (change === 'reload') applySetupSettings(next, { keepTyping: true });
+  else if (change === 'repaint') {
+    state.settings = next;
+    applyTheme(next.theme);
+    if (!typingInSettings()) rebuildSettings();
+    render();
+    refreshStatus();
+  }
+}
+
+/** A #key= link: cleared from the address at once, and returned to act on once the pages are in place. */
+function takeKeyHash() {
+  const link = parseKeyHash(location.hash);
+  if (link) { try { history.replaceState(null, '', location.pathname + location.search); } catch { /* ignore */ } }
+  return link;
+}
+
+/** No question first: the key is only saved when the person's own script accepts it. */
+function useKeyLink({ key }) {
+  if (!key) toast('that key link is damaged or cut off. copy it again.');
+  else if (!state.settings.calendar.url) keyWithoutUrl(key, { phone: isPhone(), installed: isStandalone() });
+  else { go('settings', 'google'); tryGoogleKey(key); }
 }
 
 /** After connecting or disconnecting an account in settings. */
@@ -870,11 +925,14 @@ function wire() {
   // the settings title differs between phone and computer widths
   window.matchMedia('(min-width: 960px)').addEventListener('change', paintTop);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.settings.home) {
+    if (document.visibilityState !== 'visible') return;
+    adoptSettings();
+    if (state.settings.home) {
       if (Date.now() - state.lastRefresh > STALE_MS) refresh();
       else render();
     }
   });
+  window.addEventListener('storage', (e) => { if (e.key === KEYS.settings) adoptSettings(); });
   setInterval(() => { if (document.visibilityState === 'visible' && state.settings.home) refresh(); }, 15 * 60 * 1000);
   // keep "now" fresh (your day, current hour) between refreshes
   setInterval(() => { if (document.visibilityState === 'visible' && state.home) render(); }, 5 * 60 * 1000);
@@ -903,10 +961,14 @@ function boot() {
   initPlanSheet();
   offerPlanFromHash();
   window.addEventListener('hashchange', offerPlanFromHash); // a plan link opened while the app is already running
-  const offerSetup = () => offerSetupFromHash({ getSettings: () => cloneSettings(state.settings), apply: applySetupSettings });
+  const offerSetup = () => offerSetupFromHash({ getSettings: () => cloneSettings(state.settings), apply: applySetupSettings, installed: isStandalone });
   offerSetup();
   window.addEventListener('hashchange', offerSetup); // a setup link opened while the app is already running
+  const keyLink = takeKeyHash();
+  // while running, wait a tick: the route's own hashchange handler shows today first
+  window.addEventListener('hashchange', () => { const link = takeKeyHash(); if (link) setTimeout(() => useKeyLink(link), 0); });
   initRoute({ onChange: showPage }); // after the import handlers, so they read their links first
+  if (keyLink) useKeyLink(keyLink);
   if (!state.settings.home) { render(); registerSW(); return; }
   restoreFromCache();
   render();

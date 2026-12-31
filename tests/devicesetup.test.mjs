@@ -3,9 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   toBase64Url, fromBase64Url, extractKeyFromUrl, isValidKey, pickPortable, buildPayload, encodePayload, decodePayload,
-  buildSetupLink, parseSetupHash, applySetup, summarizeSetup, sanitizePortable, MAX_ENCODED,
+  buildSetupLink, parseSetupHash, applySetup, summarizeSetup, sanitizePortable, MAX_ENCODED, parseKeyHash,
 } from '../js/devicesetup.js';
-import { DEFAULT_SETTINGS, normalizeSettings } from '../js/store.js';
+import { DEFAULT_SETTINGS, normalizeSettings, settingsChange } from '../js/store.js';
 
 const KEY = 'k3Y_abcdEFGH-1234567890xyz';
 const URL_EXEC = 'https://script.google.com/macros/s/AKfycbFAKE_deployment_id/exec';
@@ -224,4 +224,30 @@ test('hidden trips round trip through settings and a setup link; old links have 
   const old = decodePayload(toBase64Url(JSON.stringify({ v: 1, app: 'home-life', settings: { trip: { manual: null, checklist: ['x'] } } })));
   assert.deepEqual(applySetup(s, old.settings).trip, { manual: null, checklist: ['x'], ignore: [] });
   assert.deepEqual(normalizeSettings({ trip: { ignore: 'x' } }).trip.ignore, []);
+});
+
+test('parseKeyHash: a key link, a damaged one, and other addresses', () => {
+  assert.deepEqual(parseKeyHash(`#key=${KEY}`), { key: KEY });
+  assert.deepEqual(parseKeyHash(`#key= ${KEY}\nsent from my phone`), { key: KEY });
+  assert.deepEqual(parseKeyHash('#key=cut'), { key: '' });
+  assert.deepEqual(parseKeyHash('#key='), { key: '' });
+  for (const h of ['', '#week', '#setup=abc', undefined]) assert.equal(parseKeyHash(h), null, String(h));
+});
+
+test('summarizeSetup: a link without a key says this device keeps its own', () => {
+  const line = (o) => summarizeSetup(device(), o).find((l) => l.startsWith('google:'));
+  assert.equal(line(), 'google: connected (your script link and key)');
+  assert.equal(line({ keepsKey: true }), 'google: your script link (this device keeps its own key)');
+});
+
+test('settingsChange: nothing, a repaint, or a reload', () => {
+  const was = device();
+  assert.equal(settingsChange(was, device()), '');
+  const reordered = Object.fromEntries(Object.entries(was).reverse());
+  reordered.calendar = { secret: was.calendar.secret, url: was.calendar.url };
+  assert.equal(settingsChange(was, reordered), '');
+  assert.equal(settingsChange({ calendar: { url: URL_EXEC, secret: KEY } }, normalizeSettings({ calendar: { url: URL_EXEC, secret: KEY } })), '');
+  assert.equal(settingsChange(was, { ...was, chores: [] }), 'repaint');
+  assert.equal(settingsChange(was, { ...was, calendar: { ...was.calendar, secret: 'another-key-0123456789' } }), 'reload');
+  assert.equal(settingsChange(was, { ...was, home: { ...was.home, lat: 1 } }), 'reload');
 });

@@ -239,6 +239,9 @@ export function showSettings(section = '') {
 /** Updates values and status lines only; called on every refresh. */
 export function refreshStatus() { paint(); }
 
+/** A key from a #key= link, tried in the google section (only when that is on screen). */
+export function tryGoogleKey(key) { if (root && api && shown === 'google') google.tryKey(ctx, key); }
+
 /** Rebuilds from the current settings (after a setup link replaced them). */
 export function rebuildSettings() { if (root && api && shown !== null) build(shown); }
 

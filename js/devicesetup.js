@@ -7,6 +7,7 @@ import { localNow, datePart } from './time.js';
 export const SETUP_VERSION = 1;
 export const SETUP_APP = 'home-life';
 export const SETUP_PREFIX = '#setup=';
+export const KEY_PREFIX = '#key='; // a link that carries only the google key
 export const MAX_ENCODED = 60000; // characters of base64url; real setups are 1-4 KB
 export const KEY_RE = /^[A-Za-z0-9_-]{16,}$/;
 
@@ -188,6 +189,14 @@ export function parseSetupHash(hash) {
   return decodePayload(h.slice(SETUP_PREFIX.length));
 }
 
+/** null when the hash is not a key link; otherwise {key}, '' when what is there isn't a key. */
+export function parseKeyHash(hash) {
+  const h = String(hash || '');
+  if (!h.startsWith(KEY_PREFIX)) return null;
+  const key = h.slice(KEY_PREFIX.length).trim().split(/\s/)[0];
+  return { key: isValidKey(key) ? key : '' };
+}
+
 /**
  * Applies imported settings to a device: portable settings are replaced (anything left out goes back to its default), the rest
  * of this device's settings stay. The Claude key stays unless the link carried one. If the link had no usable key, this device keeps its own.
@@ -203,12 +212,13 @@ export function applySetup(current, incoming) {
 }
 
 /** Plain-words lines for the confirm sheet (about a merged settings object). */
-export function summarizeSetup(merged, { includesClaudeKey = false } = {}) {
+export function summarizeSetup(merged, { includesClaudeKey = false, keepsKey = false } = {}) {
   const m = merged;
   const lines = [];
   const h = m.home;
   lines.push(`home: ${h ? [h.name, h.region].filter(Boolean).join(', ').toLowerCase() : 'not set'}${m.homeLabel && m.homeLabel !== 'home' ? ` (called "${m.homeLabel}")` : ''}`);
-  lines.push(`google: ${m.calendar.url ? 'connected (your script link and key)' : 'not connected'}`);
+  const google = keepsKey ? 'your script link (this device keeps its own key)' : 'connected (your script link and key)';
+  lines.push(`google: ${m.calendar.url ? google : 'not connected'}`);
   const t = m.trip && m.trip.manual;
   lines.push(`trip: ${t ? `${t.city.toLowerCase()}, ${t.departDate} to ${t.returnDate}` : 'none'}`);
   const n = (m.chores || []).length;

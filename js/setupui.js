@@ -1,8 +1,9 @@
 // Settings → other devices, android widget and install, the QR code, and the confirm sheet for an incoming setup link.
-import { buildSetupLink, parseSetupHash, applySetup, summarizeSetup, encodePayload, SETUP_PREFIX } from './devicesetup.js';
+import { buildSetupLink, parseSetupHash, applySetup, summarizeSetup, encodePayload, SETUP_PREFIX, KEY_PREFIX } from './devicesetup.js';
+import { icon } from './icons.js';
 import { encodePlan, loadPlan } from './plan.js';
 import { esc } from './render.js';
-import { card, live, note, sayLine, sw, say, copyText, isAndroid } from './settings-base.js';
+import { card, live, note, sayLine, sw, say, copyText, isAndroid, isPhone, separateBrowser } from './settings-base.js';
 
 export const QR_LIB_URL = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
 
@@ -36,12 +37,19 @@ export function qrSvg(qrcode, text) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="QR code for the setup link" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
+// ---------- a key known to be wrong ----------
+const knownWrongKey = (issues) => (issues || []).some((i) => i.id === 'cal-key');
+/** What may be handed to another device: a key the script has refused stays here. Pure. */
+export const shareable = (settings, issues) => (knownWrongKey(issues) ? { ...settings, calendar: { ...settings.calendar, secret: '' } } : settings);
+const fixNotice = (text) => card(`<div class="notice">${icon('alert', { size: 20 })}<div>${text}<br><a class="btn btn-accent" data-k="fix-cal-key" href="#settings/google">fix it</a></div></div>`);
+
 // ---------- other devices ----------
-const currentLink = (c) => buildSetupLink(location.origin + location.pathname, c.api.getSettings(), { includeClaudeKey: !!c.memo.claude });
+const currentLink = (c) => buildSetupLink(location.origin + location.pathname, shareable(c.api.getSettings(), c.st.issues), { includeClaudeKey: !!c.memo.claude });
 
 async function paintQr(c) {
   const box = c.root.querySelector('.qr-box');
   const btn = c.root.querySelector('[data-act="qr"]');
+  c.memo.qrWrong = knownWrongKey(c.st.issues);
   if (!c.memo.qr) { box.hidden = true; box.innerHTML = ''; btn.textContent = 'show qr code'; return; }
   try {
     box.innerHTML = qrSvg(await loadQr(), currentLink(c));
@@ -56,18 +64,30 @@ async function paintQr(c) {
 
 export const devices = {
   title: 'other devices',
-  html: () => `${card(`<p>open the link or scan the code on another phone or computer to give it your home and these settings.</p>
+  html: () => `${live('wrong')}${card(`<p>open the link or scan the code on another phone or computer to give it your home and these settings.</p>
       <div class="acts"><button type="button" class="btn btn-accent" data-act="copy-link" data-k="copy-link">copy setup link</button><button type="button" class="btn" data-act="qr" data-k="qr">show qr code</button></div>
       ${sayLine('link')}<div class="qr-box" hidden></div>
       ${sw('data-act="claude"', false, 'include claude key', 'claude')}
       ${note('the link carries your google key and home. send it only to yourself or someone in your home.')}`)}
     ${card(`<label class="lbl" for="d-paste">paste a setup link</label>
       <div class="inline"><input type="text" id="d-paste" data-k="paste" autocomplete="off" spellcheck="false" autocapitalize="off"><button type="button" class="btn" data-act="use-link" data-k="use-link">use it</button></div>${sayLine('paste')}`)}`,
+  live: {
+    wrong(c) {
+      const wrong = knownWrongKey(c.st.issues);
+      // a code or copied text already on screen was made before this was known (or before the fix)
+      if (c.memo.qrWrong !== undefined && c.memo.qrWrong !== wrong) {
+        c.root.querySelector('textarea.copy-out')?.remove();
+        paintQr(c);
+      }
+      return wrong ? fixNotice(`the key on this ${isPhone() ? 'phone' : 'computer'} doesn't match your google script, so the link and code below leave it out.`) : '';
+    },
+  },
   // find out early whether the qr library can load, so the button is hidden rather than failing on tap
   mount(c) { loadQr().catch(() => { const b = c.root.querySelector('[data-act="qr"]'); if (b) b.hidden = true; }); },
   async click(b, c) {
     const act = b.dataset.act;
     if (act === 'copy-link') {
+      c.memo.qrWrong = knownWrongKey(c.st.issues);
       await copyText(currentLink(c), { root: c.root, name: 'link', near: b.parentElement, ok: 'copied. open it on the other device.' });
     } else if (act === 'qr') {
       c.memo.qr = !c.memo.qr; say(c.root, 'link', '');
@@ -119,7 +139,7 @@ export const widget = {
   html: () => live('steps'),
   live: {
     steps: (c) => (isAndroid()
-      ? card(`<ol class="steps plain"><li><a class="btn" data-k="apk" href="./android/">1 get the app</a></li><li>${widgetLinkHTML(c, '2 set up the widget', 'btn btn-accent')}</li></ol>
+      ? (knownWrongKey(c.st.issues) ? fixNotice('fix the calendar on this phone first, so the widget gets the right key.') : '') + card(`<ol class="steps plain"><li><a class="btn" data-k="apk" href="./android/">1 get the app</a></li><li>${widgetLinkHTML(c, '2 set up the widget', 'btn btn-accent')}</li></ol>
           ${note('do step 2 again when you change your home, key or calendars.')}`)
       : card('<p>open this page on your android phone.</p><div class="acts"><a class="btn" data-k="apk" href="./android/">about the widget app</a></div>')),
   },
@@ -154,42 +174,74 @@ function toast(text) {
   setTimeout(() => { if (el.textContent === text) el.hidden = true; }, 9000);
 }
 
-function confirmSheet(lines, onUse) {
+/** A small dialog. Escape closes it; focus starts on the first button. */
+function sheet(html) {
   const d = document.createElement('dialog');
   d.className = 'sheet confirm';
   d.setAttribute('aria-labelledby', 'setup-confirm-h');
-  d.innerHTML = `<div class="confirm-inner">
+  d.innerHTML = `<div class="confirm-inner">${html}</div>`;
+  document.body.appendChild(d);
+  const close = () => { d.close(); d.remove(); };
+  d.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  d.showModal();
+  d.querySelector('button').focus();
+  return { d, close };
+}
+
+/** `link` is given when this browser's storage is not the installed app's, so the link can be taken over there. */
+function confirmSheet(lines, onUse, link) {
+  const { d, close } = sheet(`
       <h2 id="setup-confirm-h">set up this device with these settings?</h2>
       <p class="note">they replace the ones on this device.</p>
       <ul class="confirm-list">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>
+      ${link ? note('this sets up this browser. if you use the installed app, open it, go to settings, other devices, and paste the link there.') : ''}
       <div class="acts"><button class="btn btn-accent" type="button" id="setup-use">use these settings</button>
+        ${link ? '<button class="btn" type="button" id="setup-copy">copy link</button>' : ''}
         <button class="btn" type="button" id="setup-cancel">cancel</button></div>
-    </div>`;
-  document.body.appendChild(d);
-  const close = (fn) => () => { d.close(); d.remove(); if (fn) fn(); };
-  d.querySelector('#setup-use').addEventListener('click', close(onUse));
-  d.querySelector('#setup-cancel').addEventListener('click', close());
-  d.addEventListener('cancel', (e) => { e.preventDefault(); close()(); });
-  d.showModal();
-  d.querySelector('#setup-use').focus();
+      ${link ? sayLine('setup-copy') : ''}`);
+  d.querySelector('#setup-use').addEventListener('click', () => { close(); onUse(); });
+  d.querySelector('#setup-cancel').addEventListener('click', close);
+  const copy = d.querySelector('#setup-copy');
+  if (copy) copy.addEventListener('click', () => copyText(link, { root: d, name: 'setup-copy', near: copy.parentElement, ok: 'copied. now open your home life app.' }));
 }
 
-let app = null; // {getSettings, apply}, handed over at boot
-/** Both ways in (an opened link, a pasted one) end at the same confirm sheet. */
-function offer(parsed) {
+/** A #key= link on a device that has no script url to try the key with. */
+export function keyWithoutUrl(key, { phone, installed }) {
+  if (document.querySelector('dialog.confirm')) return;
+  const other = phone && !installed; // the calendar may well live in the installed app, with its own storage
+  const { d, close } = sheet(`
+      <h2 id="setup-confirm-h">home life isn't connected to google here</h2>
+      ${other ? '<p>if you use the home life app on this phone, open it, go to settings, google, and paste the key there.</p>' : ''}
+      <p>to connect this one, open a setup link from a device that shows your calendar. it's in settings, other devices.</p>
+      <div class="acts">${other ? '<button class="btn btn-accent" type="button" id="key-copy">copy key</button>' : ''}
+        <button class="btn" type="button" id="key-close">close</button></div>
+      ${other ? sayLine('key-copy') : ''}`);
+  d.querySelector('#key-close').addEventListener('click', close);
+  const copy = d.querySelector('#key-copy');
+  if (copy) copy.addEventListener('click', () => copyText(key, { root: d, name: 'key-copy', near: copy.parentElement, ok: 'copied. now open your home life app.' }));
+}
+
+let app = null; // {getSettings, apply, installed}, handed over at boot
+/** Both ways in (an opened link, a pasted one) end at the same confirm sheet. `hash` is the link's #setup=… part. */
+function offer(parsed, hash) {
   if (!app || document.querySelector('dialog.confirm')) return;
   const merged = applySetup(app.getSettings(), parsed.settings);
-  confirmSheet(summarizeSetup(merged, { includesClaudeKey: !!parsed.settings.ai }), () => app.apply(merged));
+  const cal = parsed.settings.calendar;
+  const separate = separateBrowser(navigator.userAgent, !!(app.installed && app.installed()));
+  confirmSheet(summarizeSetup(merged, { includesClaudeKey: !!parsed.settings.ai, keepsKey: !!(cal && cal.url && !cal.secret) }),
+    () => app.apply(merged), separate ? `${location.origin}${location.pathname}${hash}` : '');
 }
 
 /** A pasted setup link (or just its #setup=… part). */
 export function offerSetupLink(text) {
   const raw = String(text || '').trim();
+  if (raw.includes(KEY_PREFIX)) return { ok: false, error: 'that link only has your google key. paste it in settings, google.' };
   const at = raw.indexOf(SETUP_PREFIX);
   if (at < 0) return { ok: false, error: "that isn't a setup link. copy it again on the other device." };
-  const parsed = parseSetupHash(raw.slice(at).split(/\s/)[0]);
+  const hash = raw.slice(at).split(/\s/)[0];
+  const parsed = parseSetupHash(hash);
   if (!parsed.ok) return parsed;
-  offer(parsed);
+  offer(parsed, hash);
   return { ok: true };
 }
 
@@ -197,12 +249,13 @@ export function offerSetupLink(text) {
  * Call on boot. If the address has `#setup=…`: clears it from the address bar at once, then either shows a one-line error
  * or the confirm sheet. `apply(mergedSettings)` is called only after "use these settings".
  */
-export function offerSetupFromHash({ getSettings, apply }) {
-  app = { getSettings, apply };
+export function offerSetupFromHash({ getSettings, apply, installed }) {
+  app = { getSettings, apply, installed };
   if (!String(location.hash).startsWith(SETUP_PREFIX)) return false;
-  const parsed = parseSetupHash(location.hash);
+  const hash = location.hash;
+  const parsed = parseSetupHash(hash);
   try { history.replaceState(null, '', location.pathname + location.search); } catch { /* ignore */ }
   if (!parsed.ok) toast(parsed.error);
-  else offer(parsed);
+  else offer(parsed, hash);
   return true;
 }

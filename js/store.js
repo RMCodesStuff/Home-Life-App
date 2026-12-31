@@ -81,6 +81,17 @@ export function normalizeSettings(saved = {}) {
   };
 }
 
+const sorted = (v) => (Array.isArray(v) ? v.map(sorted)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+/** What another window's save means here: '' nothing differs, 'reload' what gets fetched differs, else 'repaint'. Pure. */
+export function settingsChange(was, next) {
+  const a = normalizeSettings(was || {});
+  const b = normalizeSettings(next || {});
+  if (same(a, b)) return '';
+  return ['home', 'units', 'calendar', 'trip'].every((k) => same(a[k], b[k])) ? 'repaint' : 'reload';
+}
+
 export function loadSettings() {
   const s = normalizeSettings(getJSON(KEYS.settings) || {});
   if (!s.calendar.secret) {

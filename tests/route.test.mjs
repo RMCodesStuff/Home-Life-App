@@ -8,7 +8,7 @@ test('parse and print the page addresses', () => {
   assert.deepEqual(parseRoute('#week'), { page: 'week', section: '' });
   assert.deepEqual(parseRoute('#settings'), { page: 'settings', section: '' });
   assert.deepEqual(parseRoute('#settings/google'), { page: 'settings', section: 'google' });
-  for (const h of ['#nope', '#plan=z.abc', '#setup=abc', '#settings/<b>', undefined]) assert.equal(parseRoute(h).page, 'today', String(h));
+  for (const h of ['#nope', '#plan=z.abc', '#setup=abc', '#key=abcdefghijklmnop0123', '#settings/<b>', undefined]) assert.equal(parseRoute(h).page, 'today', String(h));
   for (const h of ['', '#week', '#settings', '#settings/google']) assert.equal(routeHash(parseRoute(h)), h);
 });
 

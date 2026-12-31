@@ -3,10 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { menuGroups, sectionId, clockWords } from '../js/settings.js';
 import { readKeyInput, keyFailure, googleState, BLANK_KEY } from '../js/settings-google.js';
-import { widgetIntent } from '../js/setupui.js';
+import { widgetIntent, shareable } from '../js/setupui.js';
+import { separateBrowser } from '../js/settings-base.js';
 import { tripLine, tripRows, choreLine } from '../js/settings2.js';
 import { ouraLine } from '../js/settings-connections.js';
-import { decodePayload, encodePayload, buildSetupLink } from '../js/devicesetup.js';
+import { decodePayload, encodePayload, buildSetupLink, parseSetupHash, applySetup } from '../js/devicesetup.js';
 import { normalizeSettings } from '../js/store.js';
 
 const KEY = 'fictional-key-0123456789';
@@ -88,6 +89,44 @@ test('a failed key test says nothing changed', () => {
   assert.equal(keyFailure({ kind: 'network' }), "couldn't reach google, so nothing changed. try again in a minute.");
   assert.equal(keyFailure({ kind: 'timeout' }), keyFailure({ kind: 'network' }));
   assert.match(keyFailure({ kind: 'http', status: 404 }), /404.*nothing changed\.$/);
+});
+
+test('readKeyInput: a key link', () => {
+  assert.deepEqual(readKeyInput(`https://example.com/app/#key=${KEY}`), { type: 'key', key: KEY });
+  assert.deepEqual(readKeyInput(`here you go: https://example.com/app/#key=${KEY} thanks`), { type: 'key', key: KEY });
+  assert.equal(readKeyInput('https://example.com/app/#key=short').type, 'bad');
+  assert.equal(readKeyInput(`#key=${BLANK_KEY}`).type, 'blank');
+});
+
+test('a key from a link that fails is not called the second wrong one', () => {
+  assert.equal(keyFailure({ kind: 'unauthorized' }, { fromLink: true }), "that key doesn't match your google script. nothing changed.");
+  assert.equal(keyFailure({ kind: 'network' }, { fromLink: true }), keyFailure({ kind: 'network' }));
+});
+
+test('a key known to be wrong is left out of the setup link, and the receiver keeps its own', () => {
+  const wrong = base({ calendar: { url: URL_EXEC, secret: KEY } });
+  const link = buildSetupLink('', shareable(wrong, [{ id: 'cal-key' }]));
+  const sent = parseSetupHash(link).settings;
+  assert.deepEqual(sent.calendar, { url: URL_EXEC, secret: '' });
+  const theirs = 'receiver-key-9876543210';
+  assert.equal(applySetup(base({ calendar: { url: '', secret: theirs } }), sent).calendar.secret, theirs);
+  assert.equal(shareable(wrong, [{ id: 'cal-slow' }]), wrong);
+  assert.equal(wrong.calendar.secret, KEY);
+});
+
+test('separateBrowser: a phone tab the installed app does not see', () => {
+  const android = (end) => `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) ${end}`;
+  const chrome = android('Chrome/131.0 Mobile Safari/537.36');
+  const samsung = android('SamsungBrowser/27.0 Chrome/125.0 Mobile Safari/537.36');
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
+  const desktop = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0';
+  assert.equal(separateBrowser(chrome, false), false);
+  assert.equal(separateBrowser(samsung, false), true);
+  assert.equal(separateBrowser(android('Chrome/131.0 Mobile Safari/537.36 EdgA/131.0'), false), true);
+  assert.equal(separateBrowser(iphone, false), true);
+  assert.equal(separateBrowser(iphone, true), false);
+  assert.equal(separateBrowser(samsung, true), false);
+  assert.equal(separateBrowser(desktop, false), false);
 });
 
 test('widget link: exact text, never the claude key, nothing in the fallback', () => {

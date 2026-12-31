@@ -1,9 +1,9 @@
-// The three pages live in the address: none = today, #week, #settings, #settings/<section>. #setup= and #plan= are not
-// routes (their handlers take them). The history is kept as a ladder (today, then week or settings, then a section) so the
+// The three pages live in the address: none = today, #week, #settings, #settings/<section>. #setup=, #plan= and #key= are
+// not routes (their handlers take them). The history is kept as a ladder (today, then week or settings, then a section) so the
 // phone's back button goes section, menu, today, and then leaves the app.
 
 const TODAY = { page: 'today', section: '' };
-const IMPORT = /^#(setup|plan)=/;
+const IMPORT = /^#(setup|plan|key)=/;
 
 export function parseRoute(hash) {
   const h = String(hash || '');

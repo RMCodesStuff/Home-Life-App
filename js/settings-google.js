@@ -1,6 +1,6 @@
 // Settings → google: one view per state, the obvious fix first. readKeyInput is pure and tested.
 import { fetchCalendar, describeCalendarError } from './calendar.js';
-import { extractKeyFromUrl, isValidKey, SETUP_PREFIX } from './devicesetup.js';
+import { extractKeyFromUrl, isValidKey, parseKeyHash, SETUP_PREFIX, KEY_PREFIX } from './devicesetup.js';
 import { esc, clockAt } from './render.js';
 import { card, cardTitle, live, note, sayLine, sw, fold, say, copyText, copyFile, isAndroid, isPhone } from './settings-base.js';
 import { offerSetupLink, widgetLinkHTML } from './setupui.js';
@@ -9,7 +9,7 @@ export const BLANK_KEY = '__PASTE_SECRET_HERE__';
 
 /**
  * What was pasted into the key field: the bare key, the script's SECRET line, a whole script, a url with ?key= on it,
- * or a setup link. Returns {type: 'key', key, url?} | {type: 'setup', hash} | {type: 'blank' | 'bad' | 'empty'}. Pure.
+ * a setup link or a key link. Returns {type: 'key', key, url?} | {type: 'setup', hash} | {type: 'blank' | 'bad' | 'empty'}. Pure.
  */
 export function readKeyInput(text) {
   const raw = String(text == null ? '' : text).trim();
@@ -17,6 +17,8 @@ export function readKeyInput(text) {
   const at = raw.indexOf(SETUP_PREFIX);
   if (at >= 0) return { type: 'setup', hash: raw.slice(at).split(/\s/)[0] };
   const asKey = (key, url) => (key === BLANK_KEY ? { type: 'blank' } : isValidKey(key) ? { type: 'key', key, ...(url ? { url } : {}) } : { type: 'bad' });
+  const keyAt = raw.indexOf(KEY_PREFIX);
+  if (keyAt >= 0) return asKey(parseKeyHash(raw.slice(keyAt)).key);
   const line = /\bSECRET\s*=\s*['"`‘’“”]([^'"`‘’“”]*)['"`‘’“”]/.exec(raw);
   if (line) return asKey(line[1].trim());
   const link = extractKeyFromUrl(raw);
@@ -25,8 +27,8 @@ export function readKeyInput(text) {
 }
 
 /** The line shown when saving a key did not work; nothing is changed then. */
-export function keyFailure(err) {
-  if (err && err.kind === 'unauthorized') return "that key doesn't match either. nothing changed.";
+export function keyFailure(err, { fromLink = false } = {}) {
+  if (err && err.kind === 'unauthorized') return fromLink ? "that key doesn't match your google script. nothing changed." : "that key doesn't match either. nothing changed.";
   if (err && (err.kind === 'timeout' || err.kind === 'network')) return "couldn't reach google, so nothing changed. try again in a minute.";
   return `${describeCalendarError(err)} nothing changed.`;
 }
@@ -69,7 +71,15 @@ function connectedLine(c) {
   return at ? `connected · ${events(cal.count || 0)} · ${clockAt(at, cal.offset || 0)}` : 'connected · checking…';
 }
 
+/** The field and buttons for trying another key; `intro` is what differs between a wrong key and a key link. */
+const keyCard = (title, intro) => card(`${cardTitle(title)}
+      ${intro}
+      <label class="lbl" for="g-newkey">key from your script</label>
+      <input type="text" id="g-newkey" data-k="newkey" placeholder="paste the key" autocomplete="off" spellcheck="false" autocapitalize="off">
+      <div class="acts"><button type="button" class="btn btn-accent" data-act="fix-key" data-k="fix-key">save and test</button><a class="btn" href="https://script.google.com/home" target="_blank" rel="noopener">open script</a></div>${sayLine('fix')}`);
+
 function topCard(c) {
+  if (c.memo.keyIn) return keyCard('use a new key', '<p>this checks the key from your link with your google script, and saves it only if it works.</p>');
   const state = stateOf(c);
   if (state === 'none') {
     // the url as it was when this opened: saving what is typed must not repaint the card under the person's finger
@@ -81,15 +91,13 @@ function topCard(c) {
   }
   if (state === 'key') {
     const phone = isPhone();
-    return card(`${cardTitle('fix the key')}
-      <p>the key on this ${phone ? 'phone' : 'computer'} isn't the one in your google script. either way below fixes it.</p>
+    return keyCard('fix the key', `<p>the key on this ${phone ? 'phone' : 'computer'} isn't the one in your google script.</p>
       <p class="way">${phone
-    ? "<b>with your computer.</b> open home life there, go to settings, other devices, show qr code, and point this phone's camera at it."
-    : '<b>with a device that works.</b> open home life there, go to settings, other devices, copy setup link, and paste it here.'}</p>
-      <p class="way"><b>without it.</b> open your script, copy the text between the quotes after SECRET, and paste it here.</p>
-      <label class="lbl" for="g-newkey">key from your script</label>
-      <input type="text" id="g-newkey" data-k="newkey" placeholder="paste the key" autocomplete="off" spellcheck="false" autocapitalize="off">
-      <div class="acts"><button type="button" class="btn btn-accent" data-act="fix-key" data-k="fix-key">save and test</button><a class="btn" href="https://script.google.com/home" target="_blank" rel="noopener">open script</a></div>${sayLine('fix')}`);
+    ? "<b>from a device that shows your calendar.</b> there, open settings, other devices, show qr code, and point this phone's camera at it."
+    : '<b>from a device that shows your calendar.</b> there, open settings, other devices, copy setup link, and paste it here.'}</p>
+      <p class="way">${phone
+    ? '<b>from your script.</b> on a computer, open the script, find the line that starts with const SECRET, and copy the text between the quotes. paste it here.'
+    : '<b>from your script.</b> open it, find the line that starts with const SECRET, and copy the text between the quotes. paste it here.'}</p>`);
   }
   if (state === 'link' || state === 'slow') {
     const why = (c.st.calendar && c.st.calendar.error) || "google isn't answering.";
@@ -154,7 +162,7 @@ export const google = {
   paste(e, c) {
     const t = e.target;
     // a url with ?key= on it: the key moves to its own place as soon as it lands
-    if (t.id === 'g-url') setTimeout(() => { if (extractKeyFromUrl(t.value).found) { if (stateOf(c) === 'none') c.memo.setup = true; saveUrl(c, t); } }, 0);
+    if (t.id === 'g-url') setTimeout(() => { if (!importLink(c, t) && extractKeyFromUrl(t.value).found) { if (stateOf(c) === 'none') c.memo.setup = true; saveUrl(c, t); } }, 0);
   },
   keydown(e, c) {
     if (e.key !== 'Enter') return;
@@ -162,6 +170,13 @@ export const google = {
     if (!act) return;
     e.preventDefault();
     this.click(c.root.querySelector(`[data-act="${act}"]`), c);
+  },
+  /** A key that came on a link: show it in the key card and test it. */
+  tryKey(c, key) {
+    c.memo.keyIn = key;
+    c.repaint(true);
+    c.root.querySelector('#g-newkey').value = key;
+    return fixKey(c, c.root.querySelector('[data-act="fix-key"]'));
   },
   async click(b, c) {
     const act = b.dataset.act;
@@ -185,8 +200,22 @@ export const google = {
   },
 };
 
+/** A setup or key link pasted where the web app url goes is used or explained, never saved as the url. */
+function importLink(c, field) {
+  const setup = field.value.includes(SETUP_PREFIX);
+  if (!setup && !field.value.includes(KEY_PREFIX)) return false;
+  const line = field.closest('[data-live="details"]') ? 'details' : 'url';
+  if (setup) {
+    const r = offerSetupLink(field.value);
+    if (r.ok) field.value = c.api.getSettings().calendar.url || '';
+    say(c.root, line, r.ok ? '' : r.error, !r.ok);
+  } else say(c.root, line, 'that link only has the key. paste your web app url here first.', true);
+  return true;
+}
+
 /** Saves what is in the url field; a key on the link moves into the settings and only the bare url is kept. */
 function saveUrl(c, field) {
+  if (importLink(c, field)) return false;
   const found = extractKeyFromUrl(field.value);
   const s = c.api.getSettings();
   const line = field.closest('[data-live="details"]') ? 'details' : 'url';
@@ -203,6 +232,7 @@ function saveUrl(c, field) {
 
 async function test(c, button, line) {
   const field = c.root.querySelector('#g-url');
+  if (field && importLink(c, field)) return;
   if (field && extractKeyFromUrl(field.value).found && !saveUrl(c, field)) return;
   const url = field ? field.value.trim() : c.api.getSettings().calendar.url;
   if (!/^https:\/\//.test(url)) { say(c.root, line, 'paste the web app url first. it starts with https:// and ends in /exec.', true); return; }
@@ -247,11 +277,12 @@ async function fixKey(c, button) {
     s.calendar.url = url; s.calendar.secret = read.key;
     c.memo.fixed = { url, secret: read.key, count: res.events.length, at: res.fetchedAt };
     field.value = ''; field.blur();
+    c.memo.keyIn = '';
     c.api.save(s, 'calendar');
     c.repaint(true);
     c.focusTitle();
   } catch (e) {
     button.disabled = false;
-    say(c.root, 'fix', keyFailure(e), true);
+    say(c.root, 'fix', keyFailure(e, { fromLink: !!c.memo.keyIn }), true);
   }
 }

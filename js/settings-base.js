@@ -40,6 +40,16 @@ export function clockWords(hhmm) {
 export const isAndroid = () => /Android/i.test((globalThis.navigator && navigator.userAgent) || '');
 export const isPhone = () => /Android|iPhone|iPad|Mobi/i.test((globalThis.navigator && navigator.userAgent) || '');
 
+/**
+ * A phone browser tab whose storage an installed app doesn't see: any iPhone or iPad tab, and on android a browser
+ * other than Chrome itself. Pure.
+ */
+export function separateBrowser(ua, installed) {
+  if (installed) return false;
+  if (/iPhone|iPad|iPod/i.test(ua)) return true;
+  return /Android/i.test(ua) && /SamsungBrowser|Firefox|EdgA|OPR/.test(ua);
+}
+
 export function say(root, name, text, err = false) {
   const out = root.querySelector(`[data-say="${name}"]`);
   if (!out) return;
