@@ -136,9 +136,11 @@ object WidgetRender {
         val groups = NextUp.groups(Store.events(c), planTitle, stops, now, zoneFor, setup.zone)
 
         val calAt = Store.long(c, Store.CAL_AT)
-        val problem = if (!setup.hasCalendar) "connect your calendar" else when (Store.calProblem(c)) {
+        val problem = if (!setup.hasCalendar && !PhoneCalendar.on(c)) "connect your calendar" else when (Store.calProblem(c)) {
             null -> null
             CalProblem.KEY -> "calendar key didn't match \u00b7 tap to fix"
+            CalProblem.LINK -> "calendar link isn't working \u00b7 tap to fix"
+            CalProblem.EMPTY -> "no calendar on this phone \u00b7 tap to fix"
             else -> "calendar isn't answering" + (if (calAt > 0) " \u00b7 showing ${timeLabel(calAt, now)}" else "")
         }
         val empty = if (problem != null || groups.isNotEmpty()) null

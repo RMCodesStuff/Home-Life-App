@@ -33,6 +33,8 @@ object CalProblem {
     const val KEY = "key"
     const val DOWN = "down"
     const val LINK = "link"
+    /** The phone calendar is on, but there is nothing on the phone to read. */
+    const val EMPTY = "empty"
 }
 
 /** Everything lives in private SharedPreferences. The widget only ever renders from this cache. */
@@ -44,6 +46,11 @@ object Store {
     const val CAL_AT = "calAt"
     const val WEATHER_ERR = "weatherErr"
     const val CAL_ERR = "calErr"
+    /** Set when the person turned the phone's calendar on. */
+    const val PHONE_CAL = "phoneCal"
+    /** "phone" when the cached events came from the phone, absent when they came from the script. */
+    const val CAL_FROM = "calFrom"
+    const val FROM_PHONE = "phone"
 
     private fun sp(c: Context) = c.applicationContext.getSharedPreferences("hl", Context.MODE_PRIVATE)
 
@@ -70,7 +77,7 @@ object Store {
         s.tripIgnore.forEach { ignore.put(JSONObject().put("id", it.id).put("city", it.city).put("until", it.until)) }
         put(c, "name" to s.name, "lat" to s.lat, "lon" to s.lon, "tz" to s.tz, "units" to s.units,
             "calUrl" to s.calUrl, "calKey" to s.calKey, "tripManual" to manual, "tripIgnore" to ignore.toString(), "hidden" to JSONArray(s.hidden).toString(),
-            WEATHER to null, CALENDAR to null, WEATHER_AT to null, CAL_AT to null, WEATHER_ERR to null, CAL_ERR to null)
+            WEATHER to null, CALENDAR to null, WEATHER_AT to null, CAL_AT to null, WEATHER_ERR to null, CAL_ERR to null, CAL_FROM to null)
     }
 
     fun loadSetup(c: Context): Setup? {
@@ -96,6 +103,7 @@ object Store {
         return when {
             e == CalProblem.KEY || e.contains("key didn't match") -> CalProblem.KEY
             e == CalProblem.LINK -> CalProblem.LINK
+            e == CalProblem.EMPTY -> CalProblem.EMPTY
             else -> CalProblem.DOWN
         }
     }

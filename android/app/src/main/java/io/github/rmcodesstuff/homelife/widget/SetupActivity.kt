@@ -1,10 +1,12 @@
 package io.github.rmcodesstuff.homelife.widget
 
+import android.Manifest
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -13,6 +15,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -40,7 +43,11 @@ class SetupActivity : Activity() {
     private var open: String? = null
     private var draft = ""
     private var message = ""
-    private var busy = false
+    /** Fetches still running. */
+    private var fetching = 0
+    private val busy get() = fetching > 0
+    /** Android won't ask for the calendar again, so the button opens the app's settings page. */
+    private var blocked = false
     private var placed = false
     private val handler = Handler(Looper.getMainLooper())
 
@@ -51,6 +58,7 @@ class SetupActivity : Activity() {
             open = savedInstanceState.getString("open")
             draft = savedInstanceState.getString("draft") ?: ""
             message = savedInstanceState.getString("message") ?: ""
+            blocked = savedInstanceState.getBoolean("blocked")
         } else if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             take(intent)
         }
@@ -78,10 +86,32 @@ class SetupActivity : Activity() {
         outState.putString("open", open)
         outState.putString("draft", draft)
         outState.putString("message", message)
+        outState.putBoolean("blocked", blocked)
     }
 
     override fun onResume() {
         super.onResume()
+        val setup = Store.loadSetup(this)
+        when {
+            // back from the settings page with the calendar allowed
+            blocked && PhoneCalendar.allowed(this) -> phoneOn()
+            // the permission was taken away: ask the script again, so the screen says where things really stand
+            setup != null && setup.hasCalendar && !busy && Store.str(this, Store.CAL_FROM) == Store.FROM_PHONE &&
+                Store.calProblem(this) == null && !PhoneCalendar.on(this) -> refresh()
+            else -> render()
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != ASK_CALENDAR || grantResults.isEmpty()) return
+        if (grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            phoneOn()
+            return
+        }
+        blocked = !shouldShowRequestPermissionRationale(Manifest.permission.READ_CALENDAR)
+        message = "the phone didn't allow it." + if (!blocked) "" else
+            " in the phone's settings open apps, home life widget, permissions, calendar, and choose allow."
         render()
     }
 
@@ -149,7 +179,7 @@ class SetupActivity : Activity() {
 
     private fun fontScale() = resources.configuration.fontScale.coerceIn(1f, 1.4f)
 
-    private fun field(root: LinearLayout, hint: String, save: () -> Unit) {
+    private fun field(root: LinearLayout, hint: String, primary: Boolean = true, save: () -> Unit) {
         val e = EditText(this)
         e.hint = hint
         e.setHintTextColor(getColor(R.color.muted))
@@ -168,7 +198,7 @@ class SetupActivity : Activity() {
             override fun afterTextChanged(s: Editable?) { draft = s?.toString() ?: "" }
         })
         root.addView(e, lp(8))
-        root.addView(button("save", true, save), lp(8))
+        root.addView(button("save", primary, save), lp(8))
     }
 
     private fun unfold(which: String) {
@@ -224,7 +254,7 @@ class SetupActivity : Activity() {
         root.addView(text(if (current == null) "found your setup." else "this replaces what the widget uses now.", 15f, R.color.muted), lp(6))
         // a link can come from anywhere: say where the calendar is read from when it isn't Google
         val host = Uri.parse(s.calUrl).host ?: ""
-        val calendar = if (!s.hasCalendar) "not connected" else if (host == "script.google.com") "connected" else "connected, at $host"
+        val calendar = if (!s.hasCalendar) { if (PhoneCalendar.on(this)) "from this phone" else "not connected" } else if (host == "script.google.com") "connected" else "connected, at $host"
         val kept = planTitle()
         val plan = d.plan?.let { title(it) } ?: kept?.let { "keeping $it" } ?: "none"
         root.addView(card(listOf("home" to s.name.lowercase(Locale.US), "calendar" to calendar, "trip plan" to plan)), lp(16))
@@ -245,10 +275,18 @@ class SetupActivity : Activity() {
             "home" to home, "weather" to weatherStatus(now), "calendar" to calendarStatus(s, now), "trip plan" to (planTitle() ?: "none"),
         )), lp(16))
 
+        val onPhone = PhoneCalendar.on(this)
+        val offer = !onPhone && (!s.hasCalendar || Store.calProblem(this) != null)
+        if (offer) {
+            root.addView(button("use this phone's calendar", true) { usePhone() }, lp(16))
+            root.addView(text("the widget can read the calendar that's already on this phone. no link needed, and your events stay on the phone.",
+                14f, R.color.muted), lp(6))
+        }
+
         placed = isPlaced()
         val mgr = AppWidgetManager.getInstance(this)
         if (!placed && mgr.isRequestPinAppWidgetSupported) {
-            root.addView(button("add to home screen", true) {
+            root.addView(button("add to home screen", !offer) {
                 mgr.requestPinAppWidget(ComponentName(this, HomeLifeWidget::class.java), null, null)
             }, lp(16))
         } else {
@@ -256,21 +294,22 @@ class SetupActivity : Activity() {
             else "to add it, hold an empty spot on your home screen, tap widgets, then drag home life out."
             root.addView(text(how, 14f, R.color.muted), lp(16))
         }
-        val refresh = button(if (busy) "checking\u2026" else "refresh now", placed) { refresh() }
+        val refresh = button(if (busy) "checking\u2026" else "refresh now", placed && !offer) { refresh() }
         refresh.isEnabled = !busy
         root.addView(refresh, lp(8))
 
         root.addView(button("change setup") { unfold("setup") }, lp(12))
-        if (open == "setup") field(root, "paste your setup link") { saveSetup() }
+        if (open == "setup") field(root, "paste your setup link", !offer) { saveSetup() }
         root.addView(button("trip plan") { unfold("plan") })
         if (open == "plan") {
-            field(root, "paste a trip plan link") { savePlan() }
+            field(root, "paste a trip plan link", !offer) { savePlan() }
             if (Store.str(this, Store.PLAN) != null) root.addView(button("remove trip plan") {
                 Store.put(this, Store.PLAN to null)
                 unfold("plan")
                 WidgetRender.updateAll(this)
             }, lp(4))
         }
+        if (onPhone) root.addView(button("stop using this phone's calendar") { phoneOff() })
         root.addView(button("open home life") { browse(HOME_URL) })
     }
 
@@ -291,17 +330,27 @@ class SetupActivity : Activity() {
     }
 
     private fun calendarStatus(s: Setup, now: Instant): String {
-        if (!s.hasCalendar) return "not connected. connect it in home life, then set up the widget again."
-        if (busy) return "checking\u2026"
+        val onPhone = PhoneCalendar.on(this)
+        if (!s.hasCalendar && !onPhone) return "not connected. connect it in home life, then set up the widget again."
+        // what is still to come: finished events stay cached, because past flights say where you are
+        val n = Store.events(this).count {
+            (if (it.allDay) parseDate(it.end)?.atStartOfDay(s.zone)?.toInstant() else parseInstant(it.end, s.zone))?.isAfter(now) ?: true
+        }
+        // the phone's answer is there long before the script's
+        if (busy && !(onPhone && n > 0)) return "checking\u2026"
         val at = WidgetRender.timeLabel(Store.long(this, Store.CAL_AT), now)
         val showing = if (at.isEmpty()) "" else " showing $at."
+        val events = "$n ${if (n == 1) "event" else "events"}"
         return when (Store.calProblem(this)) {
-            CalProblem.KEY -> "the key doesn't match. open home life and tap \"set up the widget\" again."
-            CalProblem.LINK -> "the calendar link didn't send your calendar. check it in home life, then set up the widget again.$showing"
+            CalProblem.KEY -> "the key doesn't match.$showing"
+            CalProblem.LINK -> "the calendar link didn't send your calendar.$showing"
             CalProblem.DOWN -> "it isn't answering. tap refresh now in a minute.$showing"
-            else -> if (at.isEmpty()) "not checked yet. tap refresh now." else {
-                val n = Store.events(this).size
-                "$n ${if (n == 1) "event" else "events"}, $at"
+            CalProblem.EMPTY -> "this phone has no calendar to read. turn on calendar sync for your google account in the phone's settings, then tap refresh now."
+            else -> when {
+                at.isEmpty() -> "not checked yet. tap refresh now."
+                !onPhone || Store.str(this, Store.CAL_FROM) != Store.FROM_PHONE -> "$events, $at"
+                n == 0 -> "nothing on this phone's calendar for the next two weeks. if that's wrong, turn on calendar sync for your google account in the phone's settings."
+                else -> "$events from this phone, $at"
             }
         }
     }
@@ -347,15 +396,53 @@ class SetupActivity : Activity() {
         render()
     }
 
+    private fun usePhone() {
+        when {
+            PhoneCalendar.allowed(this) -> phoneOn()
+            blocked -> appSettings()
+            else -> requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), ASK_CALENDAR)
+        }
+    }
+
+    private fun phoneOn() {
+        Store.put(this, Store.PHONE_CAL to "on")
+        blocked = false
+        message = ""
+        refresh()
+    }
+
+    private fun phoneOff() {
+        Store.put(this, Store.PHONE_CAL to null)
+        if (Store.str(this, Store.CAL_FROM) == Store.FROM_PHONE) {
+            Store.put(this, Store.CALENDAR to null, Store.CAL_AT to null, Store.CAL_FROM to null)
+        }
+        if (Store.calProblem(this) == CalProblem.EMPTY) Store.put(this, Store.CAL_ERR to null)
+        message = ""
+        WidgetRender.updateAll(this)
+        refresh()
+    }
+
+    private fun appSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "couldn't open the phone's settings", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     /** Fetches right here (not through WorkManager) so the rows can say how it went. */
     private fun refresh() {
-        busy = true
+        fetching++
         render()
         val app = applicationContext
         Thread {
-            Fetch.run(app, weather = true, calendar = true) { WidgetRender.updateAll(app) }
+            Fetch.run(app, weather = true, calendar = true) {
+                WidgetRender.updateAll(app)
+                // show what has arrived so far, but never rebuild the screen under someone's typing
+                handler.post { if (!isDestroyed && open == null) render() }
+            }
             handler.post {
-                busy = false
+                fetching--
                 if (!isDestroyed) render()
             }
         }.start()
@@ -367,5 +454,9 @@ class SetupActivity : Activity() {
         } catch (e: ActivityNotFoundException) {
             Toast.makeText(this, "no browser found", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private companion object {
+        const val ASK_CALENDAR = 1
     }
 }

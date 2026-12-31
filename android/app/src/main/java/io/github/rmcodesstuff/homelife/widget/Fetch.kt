@@ -14,11 +14,11 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.Locale
 
-/** Network calls (call from a background thread only). Results go to the cache; failures only set an error string. */
+/** Network calls and the phone's calendar (call from a background thread only). Results go to the cache; failures only set an error string. */
 object Fetch {
     private const val TIMEOUT_MS = 90_000
     private const val MAX_BYTES = 2_000_000
-    private const val MAX_EVENTS = 250
+    const val MAX_EVENTS = 250
 
     private fun get(url: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
@@ -123,11 +123,32 @@ object Fetch {
         else -> CalProblem.DOWN
     }
 
-    /** Same request as the web app's (js/calendar.js): key, days, and from for leave-by. Only what the widget needs is kept. */
+    /** One event as it is cached, whichever calendar it came from. */
+    fun event(title: String, location: String, start: String, end: String, allDay: Boolean): JSONObject =
+        JSONObject().put("t", title.take(120)).put("l", location.take(200)).put("s", start).put("e", end).put("a", allDay)
+
+    /** The phone's own calendar into the cache. When it can't be read, the events shown before stay. */
+    private fun phone(c: Context, s: Setup, now: Instant): Boolean {
+        val events = PhoneCalendar.events(c, s, now)
+        if (events == null) {
+            Store.put(c, Store.CAL_ERR to CalProblem.EMPTY)
+            return false
+        }
+        Store.put(c, Store.CALENDAR to events.toString(), Store.CAL_AT to System.currentTimeMillis(), Store.CAL_ERR to null,
+            Store.CAL_FROM to Store.FROM_PHONE)
+        return true
+    }
+
+    /**
+     * Same request as the web app's (js/calendar.js): key, days, and from for leave-by. Only what the widget needs is kept.
+     * Without a link, or when the script can't be read, the phone's calendar stands in if it is switched on.
+     */
     fun calendar(c: Context, now: Instant = Instant.now()): Boolean {
         val s = Store.loadSetup(c) ?: return false
         if (!s.hasCalendar) {
-            Store.put(c, Store.CALENDAR to null, Store.CAL_ERR to null, Store.CAL_AT to null)
+            if (PhoneCalendar.on(c)) return phone(c, s, now)
+            if (Store.str(c, Store.CAL_FROM) == null) Store.put(c, Store.CALENDAR to null, Store.CAL_AT to null)
+            Store.put(c, Store.CAL_ERR to null)
             return false
         }
         return try {
@@ -145,26 +166,35 @@ object Fetch {
                 val e = src.optJSONObject(i) ?: continue
                 val start = e.optString("start")
                 if (start.isEmpty() || e.optString("calendar") in s.hidden) continue
-                val o = JSONObject()
-                o.put("t", e.optString("title", "").take(120))
-                o.put("l", e.optString("location", "").take(200))
-                o.put("s", start)
-                o.put("e", e.optString("end", start))
-                o.put("a", e.optBoolean("allDay", false))
+                val o = event(e.optString("title", ""), e.optString("location", ""), start, e.optString("end", start),
+                    e.optBoolean("allDay", false))
                 val lb = e.optJSONObject("travel")?.optString("leaveBy", "") ?: ""
                 if (lb.isNotEmpty()) o.put("lb", lb)
                 out.put(o)
             }
-            Store.put(c, Store.CALENDAR to out.toString(), Store.CAL_AT to System.currentTimeMillis(), Store.CAL_ERR to null)
+            Store.put(c, Store.CALENDAR to out.toString(), Store.CAL_AT to System.currentTimeMillis(), Store.CAL_ERR to null,
+                Store.CAL_FROM to null)
             true
         } catch (e: Exception) {
+            if (PhoneCalendar.on(c)) return phone(c, s, now)
             Store.put(c, Store.CAL_ERR to problem(e))
             false
         }
     }
 
+    /** True when what is cached is the script's answer and the last request worked. */
+    private fun scriptWorks(c: Context) =
+        Store.str(c, Store.CALENDAR) != null && Store.str(c, Store.CAL_FROM) == null && Store.str(c, Store.CAL_ERR) == null
+
     /** Weather and/or calendar, then weather once more if the calendar says you are somewhere else. */
     fun run(c: Context, weather: Boolean, calendar: Boolean, after: () -> Unit = {}) {
+        // the phone answers at once and the script can take over a minute. A weather run keeps the phone's events fresh.
+        val s = Store.loadSetup(c)
+        val phoneFirst = if (calendar) !scriptWorks(c) else Store.str(c, Store.CAL_FROM) == Store.FROM_PHONE
+        if (s != null && phoneFirst && PhoneCalendar.on(c)) {
+            phone(c, s, Instant.now())
+            after()
+        }
         if (weather) { weather(c); after() }
         if (calendar) {
             calendar(c)

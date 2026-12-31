@@ -22,6 +22,10 @@ SharedPreferences only.
   `?key=…&days=14&from=lat,lon` request as `js/calendar.js`) every 60 min, plus on setup and refresh. Results are cached and
   the widget renders only from the cache, so it shows the last data when offline. Errors are stored as a code, never as a
   message that could hold the url.
+- `PhoneCalendar.kt`: the calendars already on the phone, for when there is no link or the script can't be read. It is off
+  until "use this phone's calendar" is tapped and Android's calendar permission is allowed. The script wins whenever it
+  answers, since it also knows leave-by times; otherwise the phone's events are shown with no error, and they are re-read
+  with each weather update. The events stay on the phone.
 - `Travel.kt`: where you are, from the flights on the calendar (the rules of `js/travel.js`), using `data/airports.json`. Away,
   the widget shows that place's weather, name and times. No airport match means home.
 - `HomeLifeWidget` / `WidgetRender`: RemoteViews, resizable from one short row up. On Android 12+ each size the launcher
@@ -32,7 +36,8 @@ SharedPreferences only.
 - `SetupActivity`: not set up, set up (what was last fetched and what to do if it failed), or confirming a link.
 - `Verse`: the slot and special day rules of `data/verses.json`. It is only shown when the whole verse fits.
 - `data/` at the repo root is bundled as assets.
-- Dependencies: Kotlin stdlib, `androidx.core:core-ktx`, `androidx.work:work-runtime-ktx`. Permission: `INTERNET` only.
+- Dependencies: Kotlin stdlib, `androidx.core:core-ktx`, `androidx.work:work-runtime-ktx`.
+- Permissions: `INTERNET`, and `READ_CALENDAR`, asked for only when the person chooses the phone's calendar.
 
 Plain Kotlin (no Android classes): `Travel.kt`, `NextUp.kt` (what comes next, by day) and `Space.kt`.
 
