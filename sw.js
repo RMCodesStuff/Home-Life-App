@@ -1,7 +1,7 @@
 /* Home Life service worker. Same-origin: stale-while-revalidate. Fonts, the
    Anthropic SDK and the QR library: cache-first. Everything else goes straight to the network, and the
    Firebase SDK (www.gstatic.com), OpenStreetMap and RainViewer are never intercepted. */
-const VERSION = 'home-life-v14';
+const VERSION = 'home-life-v15';
 const CORE = VERSION + '-core';
 const RUNTIME = VERSION + '-runtime';
 
@@ -94,6 +94,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   if (url.origin === self.location.origin) {
+    if (url.pathname.includes('/android/')) return; // the widget page and its download: never an old copy
     event.respondWith(staleWhileRevalidate(request, event));
     return;
   }
