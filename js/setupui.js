@@ -147,7 +147,8 @@ export const widget = {
   html: () => live('steps'),
   live: {
     steps: (c) => (isAndroid()
-      ? (knownBad(c.st.issues) === 'key' ? fixNotice('fix the calendar on this phone first, so the widget gets the right key.') : '') + card(`<ol class="steps plain"><li><a class="btn" data-k="apk" href="./android/">1 get the app</a></li><li>${widgetLinkHTML(c, '2 set up the widget', 'btn btn-accent')}</li></ol>
+      ? (knownBad(c.st.issues) ? fixNotice("google isn't working on this phone, so the widget can't get your calendar from it. until it's fixed, let the widget read the phone's own calendar.") : '') + card(`<ol class="steps plain"><li><a class="btn" data-k="apk" href="./android/">1 get the app</a></li><li>${widgetLinkHTML(c, '2 set up the widget', 'btn btn-accent')}</li></ol>
+          ${note("no calendar in the widget? open the widget app and tap <b>use this phone's calendar</b>.")}
           ${note('do step 2 again when you change your home, key or calendars.')}`)
       : card('<p>open this page on your android phone.</p><div class="acts"><a class="btn" data-k="apk" href="./android/">about the widget app</a></div>')),
   },

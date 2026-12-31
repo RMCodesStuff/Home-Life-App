@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<title>home life</title>
+<style>
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#0e0c0b; color:#cfc6bc; font:400 16px/1.45 "DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif; }
+  @media (prefers-color-scheme: light) { body { background:#efe9e3; color:#4a413a; } }
+</style>
+</head>
+<body>
+<p role="status">opening home life…</p>
+<script>
+  // Where key links land (connect/#key=…). A browser that used the app before still opens its cached version, and an older
+  // one doesn't know these links: let the newest version take over first, then hand the link on.
+  (async () => {
+    try {
+      const reg = 'serviceWorker' in navigator && await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        await Promise.race([reg.update(), new Promise((done) => setTimeout(done, 8000))]);
+        const worker = reg.installing || reg.waiting;
+        if (worker) await new Promise((done) => {
+          const step = () => {
+            if (worker.state === 'installed') worker.postMessage({ type: 'SKIP_WAITING' });
+            if (worker.state === 'activated' || worker.state === 'redundant') done();
+          };
+          worker.addEventListener('statechange', step);
+          step();
+          setTimeout(done, 15000);
+        });
+      }
+    } catch { /* the version at hand has to do */ }
+    location.replace('../' + location.hash);
+  })();
+</script>
+</body>
+</html>

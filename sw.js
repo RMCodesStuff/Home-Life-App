@@ -17,7 +17,7 @@ const PRECACHE = [
   './js/settings-base.js', './js/settings-google.js', './js/settings-you.js', './js/settings-connections.js',
   './js/verse.js', './js/verses.js', './js/versecard.js', './js/countdowns.js', './js/setupcheck.js',
   './icons/shortcut-today.png', './icons/shortcut-day.png', './icons/shortcut-settings.png',
-  './manifest.webmanifest', './data/airports.json', './icons/icon-192.png', './icons/icon-512.png',
+  './connect/', './manifest.webmanifest', './data/airports.json', './icons/icon-192.png', './icons/icon-512.png',
   './icons/favicon.svg', './calendar-bridge/Code.gs', './calendar-bridge/appsscript.json'
 ];
 

@@ -117,6 +117,7 @@ function connectCard(c) {
   if (j.busy) return card(`${title}<p class="note say" role="status">checking with google. this can take a minute.</p>`);
   const separate = separateBrowser((globalThis.navigator && navigator.userAgent) || '', !!c.st.installed);
   return card(`${title}<p role="status">${esc(j.failed || 'your key is ready. one thing left: the web app url of your google script.')}</p>
+      ${isPhone() ? note('this is easier on a computer. open the same link there, then scan its qr code with this phone.') : ''}
       <ol class="steps"><li>open your script and choose deploy, manage deployments.</li><li>under web app, copy the url. it ends in /exec.</li><li>paste it here and tap connect.</li></ol>
       <label class="lbl" for="g-join">web app url</label>
       <input type="url" id="g-join" data-k="join-url" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="off" value="${esc(j.failed ? j.url : '')}">
