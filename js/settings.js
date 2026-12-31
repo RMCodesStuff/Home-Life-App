@@ -104,7 +104,7 @@ const GROUPS = [
 const OLD_IDS = { calendar: 'google', workout: 'rack', trip: 'trips', cals: 'calendars', phoenix: 'extras', ai: 'claude', display: 'look' };
 export const sectionId = (id) => { const x = OLD_IDS[id] || id; return Object.hasOwn(SECTIONS, x) ? x : ''; };
 
-const GOOGLE_WORDS = { none: 'not connected', key: "key doesn't match", link: 'not working', slow: 'not answering', update: 'out of date', ok: 'connected' };
+const GOOGLE_WORDS = { none: 'not connected', key: "key doesn't match", link: 'not working', script: 'not working', slow: 'not answering', update: 'out of date', ok: 'connected' };
 
 function choresValue(list) {
   if (!list.length) return 'none';
@@ -239,8 +239,8 @@ export function showSettings(section = '') {
 /** Updates values and status lines only; called on every refresh. */
 export function refreshStatus() { paint(); }
 
-/** A key from a #key= link, tried in the google section (only when that is on screen). */
-export function tryGoogleKey(key) { if (root && api && shown === 'google') google.tryKey(ctx, key); }
+/** A key (and maybe a url) from a link, for the google section's connect card (only when that section is on screen). */
+export function connectInSettings(link) { if (root && api && shown === 'google') google.connect(ctx, link); }
 
 /** Rebuilds from the current settings (after a setup link replaced them). */
 export function rebuildSettings() { if (root && api && shown !== null) build(shown); }

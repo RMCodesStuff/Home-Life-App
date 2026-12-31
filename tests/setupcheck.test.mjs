@@ -6,7 +6,7 @@ import { normalizeSettings } from '../js/store.js';
 
 // ---------- setup issues ----------
 const healthy = () => ({
-  hasCalendarUrl: true, calError: null, calFails: 0, today: '2026-12-21', show: normalizeSettings({}).show,
+  hasCalendarUrl: true, calError: null, calFails: 0, hasCalendarData: true, today: '2026-12-21', show: normalizeSettings({}).show,
   bridge: { version: 3, inbox: { ok: true, waiting: [], packages: [] }, birthdays: { ok: true, upcoming: [] }, briefing: { ok: true, forDate: '2026-12-21', data: {} } },
   mealStatus: { connected: true }, rackStatus: { connected: true }, hasRackData: true,
 });
@@ -86,4 +86,13 @@ test('setup: only calendar trouble and an old script are broken, the rest is to 
   assert.deepEqual(level({}), ['cal-none:todo']);
   const o = healthy(); o.bridge = { ...o.bridge, version: 2 };
   assert.deepEqual(level(o), ['cal-update:broken']);
+});
+
+test('a dead link, a crashed script and a silent google are told apart', () => {
+  for (const kind of ['address', 'page', 'http', 'bad-json']) assert.deepEqual(ids({ ...healthy(), calError: { kind }, calFails: 1 }), ['cal-link'], kind);
+  const [s] = setupIssues({ ...healthy(), calError: { kind: 'script' }, calFails: 1, phone: true });
+  assert.deepEqual([s.id, s.level, s.text], ['cal-script', 'broken', "your calendar isn't showing on this phone. your google script ran into an error."]);
+  const once = { ...healthy(), calError: { kind: 'network' }, calFails: 1, phone: true };
+  assert.deepEqual(ids({ ...once, hasCalendarData: true }), []);
+  assert.equal(setupIssues({ ...once, hasCalendarData: false })[0].text, "your calendar isn't showing on this phone. google isn't answering.");
 });

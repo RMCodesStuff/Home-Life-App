@@ -73,7 +73,7 @@ Each browser makes its own private key for the Google script, so a second device
 
 The link carries your home, units and theme, evening settings, the Google web app url and private key, calendar labels, colors and filters, work calendars, a trip you added and your checklist, chores, power peak and watering, the on/off switches and workout preferences. It never carries cached data or the meal planner / rack timer sign-ins, and it leaves out your Claude API key unless you tick **include my claude api key**. The data sits in the part of the link after `#`, which browsers don't send to any server. It still contains your script key, so anyone who has the link can read what your script returns: send it only to yourself or someone else in your home.
 
-If only the Google key differs, a link ending in `#key=…` carries just the key: the app tests it with your script and saves it only when it works. A device whose key your script refuses leaves it out of its setup link and QR code, so the receiving device keeps its own.
+If only the Google connection is missing, a link ending in `#key=…` carries just the key: the app opens a **connect google** card, asks for the web app url if it needs one, and saves them only when they work. A device whose key your script refuses, or whose web app url is dead, leaves that out of its setup link and QR code, so the receiving device keeps its own.
 
 ### The private key field
 

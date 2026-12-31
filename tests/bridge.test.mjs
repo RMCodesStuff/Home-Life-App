@@ -619,3 +619,27 @@ test('shortError_ never lets a long token-like string through', () => {
   assert.ok(!msg2.includes('abcdefghijklmnopqrstuvwxyz'));
   assert.ok(msg2.length <= 80);
 });
+
+// ------------------------------------------------------------------ one bad calendar
+
+const soon = () => { const t = Date.now() + 2 * 3600000; return fakeEvent({ id: 'ok1', title: 'Chapel meetup', startMs: t, endMs: t + 3600000 }); };
+const broken = () => ({ ...fakeCal([], 'Broken'), getEvents: () => { throw new Error('calendar unavailable'); } });
+const ask = (calendars) => JSON.parse(load({ calendars }).call('doGet', { parameter: { key: KEY } }).text);
+
+test('doGet: a calendar that cannot be read is skipped', () => {
+  const body = ask([broken(), fakeCal([soon()])]);
+  assert.equal(body.ok, true);
+  assert.deepEqual(body.events.map((e) => e.id), ['ok1']);
+});
+
+test('doGet: when every calendar fails the answer is JSON with the reason', () => {
+  assert.deepEqual(ask([broken(), broken()]), { ok: false, error: 'calendar unavailable' });
+  assert.equal(ask([]).ok, true, 'no calendars at all is not a failure');
+});
+
+test('doGet: an event that cannot be read is skipped, and a good copy of it elsewhere still counts', () => {
+  const bad = { ...soon(), getId: () => { throw new Error('bad event'); } };
+  const body = ask([fakeCal([bad]), fakeCal([soon()], 'Family')]);
+  assert.equal(body.ok, true);
+  assert.deepEqual(body.events.map((e) => e.calendar), ['Family']);
+});

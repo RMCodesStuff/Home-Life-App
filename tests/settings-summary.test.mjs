@@ -92,15 +92,23 @@ test('a failed key test says nothing changed', () => {
 });
 
 test('readKeyInput: a key link', () => {
-  assert.deepEqual(readKeyInput(`https://example.com/app/#key=${KEY}`), { type: 'key', key: KEY });
-  assert.deepEqual(readKeyInput(`here you go: https://example.com/app/#key=${KEY} thanks`), { type: 'key', key: KEY });
-  assert.equal(readKeyInput('https://example.com/app/#key=short').type, 'bad');
-  assert.equal(readKeyInput(`#key=${BLANK_KEY}`).type, 'blank');
+  assert.deepEqual(readKeyInput(`here you go: https://example.com/app/#key=${KEY} thanks`), { type: 'link', hash: `#key=${KEY}` });
 });
 
-test('a key from a link that fails is not called the second wrong one', () => {
-  assert.equal(keyFailure({ kind: 'unauthorized' }, { fromLink: true }), "that key doesn't match your google script. nothing changed.");
-  assert.equal(keyFailure({ kind: 'network' }, { fromLink: true }), keyFailure({ kind: 'network' }));
+test('google is never "connected" after a failure with nothing to show', () => {
+  const s = base({ calendar: { url: URL_EXEC, secret: KEY } });
+  assert.equal(googleState(s, { issues: [], calendar: { error: 'no', fetchedAt: null } }), 'slow');
+  assert.equal(googleState(s, { issues: [], calendar: { error: 'no', fetchedAt: 1 } }), 'ok');
+  assert.equal(googleState(s, { issues: [{ id: 'cal-script' }] }), 'script');
+  assert.equal(menuGroups(s, { issues: [{ id: 'cal-script' }] })[1].items[0].value, 'not working');
+});
+
+test('a dead link leaves the whole google connection out of the setup link', () => {
+  const dead = base({ calendar: { url: URL_EXEC, secret: KEY } });
+  const sent = parseSetupHash(buildSetupLink('', shareable(dead, [{ id: 'cal-link' }]))).settings;
+  assert.equal(sent.calendar, undefined);
+  const theirs = { url: 'https://script.google.com/macros/s/OTHER/exec', secret: 'receiver-key-9876543210' };
+  assert.deepEqual(applySetup(base({ calendar: theirs }), sent).calendar, theirs);
 });
 
 test('a key known to be wrong is left out of the setup link, and the receiver keeps its own', () => {

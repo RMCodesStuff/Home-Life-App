@@ -301,7 +301,11 @@ export function nextStart(events, date, today) {
 }
 
 const DEAD_LINK = "your calendar isn't showing. its link stopped working.";
-const BROKEN_CAL = { unauthorized: () => `${calendarHidden()} its key doesn't match your google script.`, http: () => DEAD_LINK, 'bad-json': () => DEAD_LINK };
+const WRONG_LINK = "your calendar isn't showing. its google link doesn't lead to your script.";
+const BROKEN_CAL = {
+  unauthorized: () => `${calendarHidden()} its key doesn't match your google script.`, http: () => DEAD_LINK, 'bad-json': () => DEAD_LINK,
+  address: () => WRONG_LINK, page: () => WRONG_LINK, script: () => "your calendar isn't showing. your google script ran into an error.",
+};
 
 export function yourDayHTML(view) {
   const { ctx } = view;

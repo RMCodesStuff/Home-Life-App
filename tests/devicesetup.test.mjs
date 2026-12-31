@@ -121,8 +121,7 @@ test('applying replaces portable settings with defaults for anything left out', 
   assert.equal(merged.homeLabel, 'home');
   assert.deepEqual(merged.chores, []);
   assert.equal(merged.trip.manual, null);
-  assert.equal(merged.calendar.url, '');
-  assert.equal(merged.calendar.secret, KEY, 'no key in the link: this device keeps its own');
+  assert.deepEqual(merged.calendar, cur.calendar, 'no google url in the link: this device keeps its connection');
   assert.deepEqual(merged.show, DEFAULT_SETTINGS.show);
 });
 
@@ -250,4 +249,12 @@ test('settingsChange: nothing, a repaint, or a reload', () => {
   assert.equal(settingsChange(was, { ...was, chores: [] }), 'repaint');
   assert.equal(settingsChange(was, { ...was, calendar: { ...was.calendar, secret: 'another-key-0123456789' } }), 'reload');
   assert.equal(settingsChange(was, { ...was, home: { ...was.home, lat: 1 } }), 'reload');
+});
+
+test('applySetup keeps the google connection unless the link brings a url', () => {
+  const cur = device();
+  const other = 'another-key-0123456789';
+  assert.deepEqual(applySetup(cur, { calendar: { url: '', secret: other } }).calendar, cur.calendar);
+  assert.deepEqual(applySetup(cur, { calendar: { url: `${URL_EXEC}2`, secret: other } }).calendar, { url: `${URL_EXEC}2`, secret: other });
+  assert.deepEqual(applySetup(cur, { calendar: { url: `${URL_EXEC}2` } }).calendar, { url: `${URL_EXEC}2`, secret: KEY });
 });

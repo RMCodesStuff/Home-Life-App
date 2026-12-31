@@ -22,10 +22,9 @@ import { renderAll, renderPlanCard, paint, topbarHTML, clockAt, esc } from './js
 import { ui, setFineOpen } from './js/uistate.js';
 import { initRoute, go, currentRoute, routeHash } from './js/route.js';
 import { icon } from './js/icons.js';
-import { initSettings, showSettings, settingsTitle, refreshStatus, setInstallPrompt, mountCityPicker, rebuildSettings, tryGoogleKey } from './js/settings.js';
-import { offerSetupFromHash, keyWithoutUrl } from './js/setupui.js';
+import { initSettings, showSettings, settingsTitle, refreshStatus, setInstallPrompt, mountCityPicker, rebuildSettings, connectInSettings } from './js/settings.js';
+import { offerSetupFromHash } from './js/setupui.js';
 import { parseKeyHash } from './js/devicesetup.js';
-import { isPhone } from './js/settings-base.js';
 import { verseFor, shareText, spokenVerse, normalizeVerseSettings } from './js/verse.js';
 import { verseCardHTML } from './js/versecard.js';
 import { loadPlan, savePlan, clearPlan, loadDone, saveDone, setDone, composePlan } from './js/plan.js';
@@ -241,7 +240,7 @@ function currentIssues() {
   if (!state.home || !s.home) return [];
   const b = state.cal && state.cal.bridge;
   return setupIssues({
-    hasCalendarUrl: !!s.calendar.url, calError: state.calError, calFails: state.calFails, bridge: b || null, show: s.show,
+    hasCalendarUrl: !!s.calendar.url, calError: state.calError, calFails: state.calFails, hasCalendarData: !!state.cal, bridge: b || null, show: s.show,
     mealStatus: state.mealStatus, rackStatus: state.rackStatus, hasRackData: !!currentSummary(), today: homeToday(),
   });
 }
@@ -669,6 +668,7 @@ const planHost = {
 
 // ---------- settings ----------
 function onSettingsSaved(st, kind) {
+  const was = state.settings.calendar;
   state.settings = cloneSettings(st);
   saveSettings(state.settings);
   switch (kind) {
@@ -692,9 +692,10 @@ function onSettingsSaved(st, kind) {
       refresh({ restart: true });
       break;
     case 'calendar':
-      state.calError = null; state.calFails = 0; // whatever went wrong belongs to the old link or key
+      // whatever went wrong belongs to the old link or key; "try again" with neither changed keeps it
+      if (was.url !== state.settings.calendar.url || was.secret !== state.settings.calendar.secret) { state.calError = null; state.calFails = 0; }
       if (!state.settings.calendar.url) {
-        state.cal = null;
+        state.cal = null; state.calError = null; state.calFails = 0;
         runTravel(0).then(() => loadTripModels(true)).then(() => render()); // a manual trip survives without the calendar
         render();
       }
@@ -748,11 +749,14 @@ function takeKeyHash() {
   return link;
 }
 
-/** No question first: the key is only saved when the person's own script accepts it. */
+/** The one "connect google" card: nothing is saved until the person's own script accepts it, so no question first. */
+function connectGoogle(link) {
+  go('settings', 'google');
+  connectInSettings(link);
+}
 function useKeyLink({ key }) {
   if (!key) toast('that key link is damaged or cut off. copy it again.');
-  else if (!state.settings.calendar.url) keyWithoutUrl(key, { phone: isPhone(), installed: isStandalone() });
-  else { go('settings', 'google'); tryGoogleKey(key); }
+  else connectGoogle({ key });
 }
 
 /** After connecting or disconnecting an account in settings. */
@@ -776,7 +780,7 @@ function getStatus() {
   const off = state.home ? state.home.offset : 0;
   const b = state.cal && state.cal.bridge;
   return {
-    calendar: { count: state.cal ? state.cal.events.length : 0, fetchedAt: state.cal && state.cal.fetchedAt, offset: off, error: state.calError ? describeCalendarError(state.calError) : '' },
+    calendar: { count: state.cal ? state.cal.events.length : 0, fetchedAt: state.cal && state.cal.fetchedAt, offset: off, kind: state.calError ? state.calError.kind : '', error: state.calError ? describeCalendarError(state.calError) : '' },
     bridge: b ? { version: b.version, features: b.features } : null,
     oura: b ? { version: b.version, data: b.oura } : null,
     today: homeToday(),
@@ -961,7 +965,7 @@ function boot() {
   initPlanSheet();
   offerPlanFromHash();
   window.addEventListener('hashchange', offerPlanFromHash); // a plan link opened while the app is already running
-  const offerSetup = () => offerSetupFromHash({ getSettings: () => cloneSettings(state.settings), apply: applySetupSettings, installed: isStandalone });
+  const offerSetup = () => offerSetupFromHash({ getSettings: () => cloneSettings(state.settings), apply: applySetupSettings, connect: connectGoogle, installed: isStandalone });
   offerSetup();
   window.addEventListener('hashchange', offerSetup); // a setup link opened while the app is already running
   const keyLink = takeKeyHash();

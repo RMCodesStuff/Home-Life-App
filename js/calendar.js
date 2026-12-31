@@ -16,6 +16,45 @@ const timeoutMs = () => {
 };
 
 /**
+ * What is wrong with a web app address: '' for a deployed one, else 'dev' (the test address), 'editor' or 'other'.
+ * It only explains failures; an address that answers properly is never refused for it.
+ */
+export function addressProblem(url) {
+  let u;
+  try { u = new URL(String(url || '').trim()); } catch { return 'other'; }
+  if (u.protocol !== 'https:' || u.hostname !== 'script.google.com') return 'other';
+  const path = u.pathname.replace(/\/+$/, '');
+  if (/\/macros\//.test(path) && /\/s\/[^/]+\/exec$/.test(path)) return '';
+  if (/\/s\/[^/]+\/dev$/.test(path)) return 'dev';
+  return /\/projects\/|\/d\/|\/edit(\/|$)/.test(path) ? 'editor' : 'other';
+}
+
+const PROBE_MS = 20000;
+/** One short request made only to explain a failure; rejects when nothing readable (or, with no-cors, nothing) comes back. */
+async function probe(url, options, read = (res) => res) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), PROBE_MS);
+  try { return await read(await fetch(url, { ...options, signal: ctl.signal })); } finally { clearTimeout(t); }
+}
+
+/**
+ * fetch threw: google's error pages carry no CORS header, so they look just like no connection. Find out which.
+ * The key is left off these requests.
+ */
+async function whyUnreachable(url) {
+  const why = (kind, more) => ({ kind, status: 0, message: kind, ...more });
+  if (globalThis.navigator && navigator.onLine === false) return why('network');
+  const is = addressProblem(url);
+  if (is) return why('address', { is });
+  const bare = url.split('?')[0];
+  try {
+    const j = await probe(bare, {}, (res) => res.json());
+    if (j && j.error === 'unauthorized') return why('script', { message: '' }); // the script is there; the full request failed
+  } catch { /* not readable */ }
+  try { await probe(bare, { mode: 'no-cors' }); return why('page'); } catch { return why('network'); }
+}
+
+/**
  * `from` ({lat, lon}) is today's primary location; the v2 bridge uses it for leave-by drive times.
  * A v1 bridge ignores it (and answers without `version`).
  * `trip` ({lat, lon, date}) is a trip departing within 2 days; the v3 bridge answers with the drive there (`tripDrive`).
@@ -35,14 +74,22 @@ export async function fetchCalendar(url, secret, days = 14, { from = null, trip 
     res = await fetch(full, { signal: ctl.signal });
   } catch {
     if (timedOut) throw { kind: 'timeout', status: 0, message: 'timeout' };
-    throw { kind: 'network', status: 0, message: 'network' };
+    clearTimeout(t); // the probes keep their own time
+    throw await whyUnreachable(url);
   } finally { clearTimeout(t); }
-  if (res.status === 401 || res.status === 403) throw { kind: 'http', status: res.status, message: `http ${res.status}` };
-  if (!res.ok) throw { kind: 'http', status: res.status, message: `http ${res.status}` };
+  if (res.status >= 500) throw { kind: 'http', status: res.status, message: `http ${res.status}` };
+  const notCalendar = () => {
+    const is = addressProblem(url);
+    return is ? { kind: 'address', is, status: res.status, message: 'address' } : { kind: 'page', status: res.status, message: 'page' };
+  };
+  if (!res.ok) throw notCalendar();
   let j;
-  try { j = await res.json(); } catch { throw { kind: 'bad-json', status: res.status, message: 'bad json' }; }
-  if (!j || typeof j !== 'object') throw { kind: 'bad-json', status: res.status, message: 'bad json' };
-  if (j.ok === false) throw { kind: j.error === 'unauthorized' ? 'unauthorized' : 'bad-json', status: res.status, message: j.error || 'error' };
+  try { j = await res.json(); } catch { throw notCalendar(); }
+  if (!j || typeof j !== 'object') throw notCalendar();
+  if (j.ok === false) {
+    if (j.error === 'unauthorized') throw { kind: 'unauthorized', status: res.status, message: j.error };
+    throw { kind: 'script', status: res.status, message: String(j.error || '') };
+  }
   return { events: normalizeEvents(j.events), timeZone: j.timeZone || '', fetchedAt: Date.now(), ...normalizeBridge(j) };
 }
 
@@ -106,6 +153,12 @@ function normalizeTravel(t) {
   return { minutes: Math.round(t.minutes), miles: Number.isFinite(t.miles) ? t.miles : null, leaveBy: String(t.leaveBy) };
 }
 
+const BAD_ADDRESS = {
+  editor: 'the address saved here opens the script editor. it should be the web app url, which ends in /exec.',
+  dev: "the address saved here is the script's test address. it should be the one that ends in /exec.",
+  other: "the address saved here isn't a google script web app. it should end in /exec.",
+};
+
 /** Plain-language explanation of a typed calendar error. */
 export function describeCalendarError(err) {
   if (!err) return 'something went wrong';
@@ -115,6 +168,9 @@ export function describeCalendarError(err) {
       if (err.status === 401 || err.status === 403) return `the calendar link answered ${err.status}. redeploy the web app with "who has access" set to anyone.`;
       if (err.status === 404) return 'the calendar link answered 404. check that you pasted the full web app url (it ends in /exec).';
       return `the calendar link answered ${err.status}. check the url and redeploy.`;
+    case 'address': return BAD_ADDRESS[err.is] || BAD_ADDRESS.other;
+    case 'page': return 'google answered, but not with your calendar. the address may be an old one, or the script needs your permission again.';
+    case 'script': return `your google script ran into an error.${err.message ? ` it says: ${String(err.message).slice(0, 120)}` : ''}`;
     case 'bad-json': return "the calendar link didn't return calendar data. check that you pasted the web app url (ends in /exec).";
     case 'timeout': return `the google script took longer than ${FETCH_TIMEOUT_SECONDS} seconds to answer. try again — the next run is usually much faster.`;
     case 'network': return "couldn't reach the calendar link. check your connection and the url.";

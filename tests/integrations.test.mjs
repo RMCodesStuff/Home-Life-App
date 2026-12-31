@@ -308,6 +308,7 @@ test('manifest time zone, settings defaults', () => {
 
 test('fetchCalendar: our own timer aborting is kind timeout; a real network failure stays kind network', async () => {
   const { fetchCalendar, describeCalendarError, FETCH_TIMEOUT_MS } = await import('../js/calendar.js');
+  const exec = 'https://script.google.com/macros/s/FAKE/exec';
   assert.equal(FETCH_TIMEOUT_MS, 90000);
   const realFetch = globalThis.fetch;
   globalThis.window = { __HL_FETCH_TIMEOUT_MS: 30 };
@@ -315,8 +316,49 @@ test('fetchCalendar: our own timer aborting is kind timeout; a real network fail
     globalThis.fetch = (url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
     await assert.rejects(fetchCalendar('https://script.example/exec', 'k'), (e) => e.kind === 'timeout');
     globalThis.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
-    await assert.rejects(fetchCalendar('https://script.example/exec', 'k'), (e) => e.kind === 'network');
+    await assert.rejects(fetchCalendar(exec, 'k'), (e) => e.kind === 'network');
   } finally { globalThis.fetch = realFetch; delete globalThis.window; }
   assert.match(describeCalendarError({ kind: 'timeout' }), /took longer than 90 seconds.*next run is usually much faster/);
   assert.equal(describeCalendarError({ kind: 'network' }), "couldn't reach the calendar link. check your connection and the url.");
+});
+
+test('addressProblem: only a deployed web app has none', async () => {
+  const { addressProblem } = await import('../js/calendar.js');
+  const at = (path) => addressProblem(`https://script.google.com${path}`);
+  for (const p of ['/macros/s/FAKE/exec', '/macros/s/FAKE/exec/', '/a/macros/example.com/s/FAKE/exec', '/a/example.com/macros/s/FAKE/exec', '/macros/u/1/s/FAKE/exec']) assert.equal(at(p), '', p);
+  assert.equal(at('/macros/s/FAKE/dev'), 'dev');
+  for (const p of ['/home/projects/FAKE/edit', '/d/FAKE/edit', '/u/0/home/projects/FAKE']) assert.equal(at(p), 'editor', p);
+  for (const u of ['https://script.google.com/home', 'https://example.com/macros/s/FAKE/exec', 'not a url', '']) assert.equal(addressProblem(u), 'other', u);
+});
+
+test('fetchCalendar says what is really wrong', async () => {
+  const { fetchCalendar, describeCalendarError } = await import('../js/calendar.js');
+  const exec = 'https://script.google.com/macros/s/FAKE/exec';
+  const real = globalThis.fetch;
+  const asked = [];
+  const answer = (status, body) => ({ ok: status < 400, status, json: async () => JSON.parse(body) });
+  const blocked = () => { throw new TypeError('Failed to fetch'); };
+  const why = async (fake, url = exec) => {
+    asked.length = 0;
+    globalThis.fetch = async (u, o = {}) => { asked.push(u); return fake(u, o); };
+    return fetchCalendar(url, 'fictional-key-0123456789').then(() => null, (e) => e);
+  };
+  try {
+    assert.equal((await why((u, o) => (o.mode === 'no-cors' ? {} : blocked()))).kind, 'page');
+    assert.ok(asked.slice(1).every((u) => u === exec), 'the probes leave the key off');
+    assert.equal((await why((u) => (u === exec ? answer(200, '{"ok":false,"error":"unauthorized"}') : blocked()))).kind, 'script');
+    assert.equal((await why(blocked)).kind, 'network');
+    const editor = await why(blocked, 'https://script.google.com/home/projects/FAKE/edit');
+    assert.deepEqual([editor.kind, editor.is, asked.length], ['address', 'editor', 1]);
+    assert.equal((await why(() => answer(200, '<html>'))).kind, 'page');
+    assert.equal((await why(() => answer(404, ''))).kind, 'page');
+    assert.equal((await why(() => answer(200, '<html>'), `${exec.slice(0, -4)}dev`)).kind, 'address');
+    assert.equal((await why(() => answer(500, ''))).kind, 'http');
+    assert.equal((await why(() => answer(200, '{"ok":false,"error":"unauthorized"}'))).kind, 'unauthorized');
+    const broke = await why(() => answer(200, `{"ok":false,"error":"${'x'.repeat(200)}"}`));
+    assert.equal(broke.kind, 'script');
+    assert.equal(describeCalendarError(broke), `your google script ran into an error. it says: ${'x'.repeat(120)}`);
+    assert.equal(describeCalendarError({ kind: 'script', message: '' }), 'your google script ran into an error.');
+    assert.equal(await why(() => answer(200, '{"ok":true,"events":[]}'), 'https://example.com/cal'), null, 'another host that answers keeps working');
+  } finally { globalThis.fetch = real; }
 });

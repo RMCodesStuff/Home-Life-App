@@ -170,6 +170,12 @@ function doGet(e) {
     return ouraConnectPage_();
   }
 
+  // google's own error page can't be read by the app, so say what broke as JSON
+  try { return calendarResponse_(params); } catch (err) { return respond_({ ok: false, error: shortError_(err) }); }
+}
+
+/** The data for a request whose key was right. */
+function calendarResponse_(params) {
   let days = parseInt(params.days, 10);
   if (!(days > 0)) days = DEFAULT_DAYS;
   days = Math.min(days, MAX_DAYS);
@@ -264,42 +270,53 @@ function collectEvents_(start, end, tz) {
 
   const seen = {};
   const events = [];
+  let failed = 0;
+  let lastError = null;
 
+  // one calendar or event that can't be read must not take the others with it
   calendars.forEach(function (cal) {
-    cal.getEvents(start, end).forEach(function (ev) {
-      const status = ev.getMyStatus();
-      if (status === CalendarApp.GuestStatus.NO) return;
+    try {
+      cal.getEvents(start, end).forEach(function (ev) {
+        try {
+          const status = ev.getMyStatus();
+          if (status === CalendarApp.GuestStatus.NO) return;
 
-      const title = String(ev.getTitle() || '').slice(0, MAX_TITLE);
-      const startMs = ev.getStartTime().getTime();
-      const dedupeKey = title + '|' + startMs;
-      if (seen[dedupeKey]) return;
-      seen[dedupeKey] = true;
+          const title = String(ev.getTitle() || '').slice(0, MAX_TITLE);
+          const startMs = ev.getStartTime().getTime();
+          const dedupeKey = title + '|' + startMs;
+          if (seen[dedupeKey]) return;
 
-      const allDay = ev.isAllDayEvent();
-      let startStr, endStr;
-      if (allDay) {
-        startStr = Utilities.formatDate(ev.getAllDayStartDate(), tz, 'yyyy-MM-dd');
-        endStr = Utilities.formatDate(ev.getAllDayEndDate(), tz, 'yyyy-MM-dd');
-      } else {
-        startStr = Utilities.formatDate(ev.getStartTime(), tz, "yyyy-MM-dd'T'HH:mm:ssXXX");
-        endStr = Utilities.formatDate(ev.getEndTime(), tz, "yyyy-MM-dd'T'HH:mm:ssXXX");
-      }
+          const allDay = ev.isAllDayEvent();
+          let startStr, endStr;
+          if (allDay) {
+            startStr = Utilities.formatDate(ev.getAllDayStartDate(), tz, 'yyyy-MM-dd');
+            endStr = Utilities.formatDate(ev.getAllDayEndDate(), tz, 'yyyy-MM-dd');
+          } else {
+            startStr = Utilities.formatDate(ev.getStartTime(), tz, "yyyy-MM-dd'T'HH:mm:ssXXX");
+            endStr = Utilities.formatDate(ev.getEndTime(), tz, "yyyy-MM-dd'T'HH:mm:ssXXX");
+          }
 
-      events.push({
-        sortKey: startMs,
-        startMs: startMs,
-        id: ev.getId(),
-        title: title,
-        calendar: cal.getName(),
-        allDay: allDay,
-        start: startStr,
-        end: endStr,
-        location: String(ev.getLocation() || '').slice(0, MAX_LOCATION),
-        myStatus: status ? String(status) : ''
+          events.push({
+            sortKey: startMs,
+            startMs: startMs,
+            id: ev.getId(),
+            title: title,
+            calendar: cal.getName(),
+            allDay: allDay,
+            start: startStr,
+            end: endStr,
+            location: String(ev.getLocation() || '').slice(0, MAX_LOCATION),
+            myStatus: status ? String(status) : ''
+          });
+          seen[dedupeKey] = true; // only once it was read whole, so a copy elsewhere can stand in
+        } catch (err) { /* skip this event */ }
       });
-    });
+    } catch (err) {
+      failed += 1;
+      lastError = err;
+    }
   });
+  if (calendars.length && failed === calendars.length) throw lastError;
 
   events.sort(function (a, b) { return a.sortKey - b.sortKey; });
   return events;

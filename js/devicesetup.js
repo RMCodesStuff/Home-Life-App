@@ -199,7 +199,8 @@ export function parseKeyHash(hash) {
 
 /**
  * Applies imported settings to a device: portable settings are replaced (anything left out goes back to its default), the rest
- * of this device's settings stay. The Claude key stays unless the link carried one. If the link had no usable key, this device keeps its own.
+ * of this device's settings stay. The Claude key stays unless the link carried one. A link without a google url leaves this
+ * device's google connection alone; one with a url but no usable key keeps this device's key.
  */
 export function applySetup(current, incoming) {
   const cur = current || {};
@@ -207,7 +208,9 @@ export function applySetup(current, incoming) {
   const base = { ...inc };
   if (!inc.ai) base.ai = cur.ai;
   const merged = normalizeSettings(base);
-  if (!merged.calendar.secret) merged.calendar.secret = (cur.calendar && cur.calendar.secret) || '';
+  const own = cur.calendar || {};
+  if (!merged.calendar.url) merged.calendar = { ...merged.calendar, url: own.url || '', secret: own.secret || merged.calendar.secret };
+  else if (!merged.calendar.secret) merged.calendar.secret = own.secret || '';
   return merged;
 }
 
